@@ -1,0 +1,11 @@
+litellm            # one interface to every LLM provider (Gemini, Claude, OpenAI, Ollama, ...)
+google-genai>=2.33.0   # only for the Gemini Batch API
+fastapi
+uvicorn
+python-multipart
+requests
+fastembed          # local embedding model (ONNX, CPU only)
+networkx           # topic communities (Louvain), synonym merging
+pymupdf>=1.24,<2   # 2.x ships an AI layout model that is not needed here
+llama-cpp-python   # local answering model; prebuilt CPU wheel via --extra-index-url (see build_exe.bat)
+paper-qa           # optional deep answer (PaperQA2)

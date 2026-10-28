@@ -1,0 +1,17 @@
+# secrets and local settings
+.env
+projects.json
+
+# your papers and the knowledge bases built from them (stay on this computer)
+papers/
+projects/
+large PDFs (not processed)/
+pdfs/
+.paperkg/
+knowledge_base.db
+
+# downloaded models, build output, caches
+models/
+build/
+PaperKG.exe
+__pycache__/
