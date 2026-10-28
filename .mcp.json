@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "paper-kg": {
+      "command": "python",
+      "args": ["mcp_server.py"]
+    }
+  }
+}

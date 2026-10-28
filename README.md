@@ -67,6 +67,34 @@ the PDF open and the paragraph highlighted.
    - Node types, references (hide / important only / all) and a text filter
 8. Close the black console window to quit
 
+## Connect an AI assistant (MCP)
+
+`mcp_server.py` makes your knowledge bases available as tools to Claude (Claude Code or Claude Desktop) or any
+other [MCP](https://modelcontextprotocol.io) client. The assistant can then search and analyse your own papers,
+e.g. *"Based on my Masterthesis papers, suggest 5 new research tasks"*, and cite papers and pages. It uses the
+assistant's own model, so no API key or quota of this program is used.
+
+| Tool | What the assistant gets |
+|---|---|
+| `list_projects` | your projects and how many papers each has |
+| `list_papers` | title, year, venue, citations, research problem and summary of every paper |
+| `get_paper` | everything stored about one paper: methods (key idea, steps), contributions, findings, limitations, key references |
+| `find_passages` | the paragraphs that answer a question (same search as "Find passages"), with paper and page |
+| `explore_entity` | a method / task / dataset / concept and all its relations, with the papers that state them |
+| `list_topics` | the topic communities of the graph with summaries |
+| `research_gaps` | the limitations stated by every paper (open problems) |
+| `method_coverage` | which methods were applied to / evaluated on which tasks and datasets (untried combinations) |
+
+There is also a prompt `suggest_research_tasks` that walks the assistant through these tools.
+The tools only read; they work whether or not the program is running and never change its current project.
+
+**Claude Code**: open a Claude Code session in this folder; `.mcp.json` registers the server and Claude Code asks
+once whether to use it. To use it from any folder instead:
+`claude mcp add --scope user paper-kg -- python "D:\RFC project\KG generator\mcp_server.py"`
+
+**Claude Desktop** (chat): Settings → Developer → Edit Config, and add inside `"mcpServers"`:
+`"paper-kg": {"command": "python", "args": ["D:\\RFC project\\KG generator\\mcp_server.py"]}`, then restart Claude.
+
 ## Processing pipeline
 
 | Step | How | Why |
@@ -251,6 +279,8 @@ setting with recommended models.
 | `agent.py` | Find passages; optional summary with [n] citations (streamed) |
 | `llm_local.py` | local summary model Qwen2.5-3B-Instruct (llama.cpp, CPU) |
 | `deep.py` | optional deep answer with PaperQA2 on the found passages (LLM via LiteLLM) |
+| `mcp_server.py` | MCP server: the knowledge bases as read-only tools for Claude and other AI assistants |
+| `.mcp.json` | registers `mcp_server.py` for Claude Code sessions opened in this folder |
 | `static/index.html` | web UI (graph drawing with vis-network, bundled in `static/vendor/`, works offline) |
 | `PaperKG.bat` | double-click to start the program (`python app.py`) |
 | `build_exe.bat` | optional: packs everything into one `PaperKG.exe` with PyInstaller |

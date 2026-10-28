@@ -9,3 +9,4 @@ networkx           # topic communities (Louvain), synonym merging
 pymupdf>=1.24,<2   # 2.x ships an AI layout model that is not needed here
 llama-cpp-python   # local answering model; prebuilt CPU wheel via --extra-index-url (see build_exe.bat)
 paper-qa           # optional deep answer (PaperQA2)
+mcp>=2                # MCP server: lets Claude and other AI assistants use the knowledge base (mcp_server.py)
