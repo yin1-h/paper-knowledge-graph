@@ -343,7 +343,8 @@ const STATUS_TEXT = { pending: "pending", preparing: "looking up metadata", proc
                       missing: "PDF missing from the folder (not searched)" };
 const closedFolders = new Set();  // folders the user collapsed (kept across refreshes)
 const selPaths = new Set();       // ticked files and folders (paths relative to the project folder)
-const selectable = f => f.status === "pending" || f.status === "error";
+// can be processed: not yet, failed, or removed from the knowledge base (only when ticked)
+const selectable = f => f.status === "pending" || f.status === "error" || f.status === "ignored";
 let lastTree = [], lastFolders = new Set(), noProject = false;
 let lastDone = -1, folderTimer;
 
@@ -832,7 +833,7 @@ async function showDetail(id) {
       ${referencesBlock(m.references)}
       <div class="kv"><div class="k">File: ${esc(p.file_name)} · added ${esc(p.added_at)}</div></div>
       <button id="openPdf">Open PDF</button> <button id="reproc" title="Process this paper again with the current extraction">Reprocess</button>
-      <button class="danger" id="del">Remove from knowledge base</button>`;
+      <button class="danger" id="del" title="Delete this paper's knowledge-graph facts, paragraphs and vectors; the PDF stays">Remove from KG and KB</button>`;
     document.getElementById("reproc").onclick = async () => {
       if (!confirm("Let the LLM read this paper again (1 request)? Its current results are replaced.")) return;
       const r = await fetch(`/api/reprocess/${encodeURIComponent(id)}`, { method: "POST" });
@@ -846,7 +847,7 @@ async function showDetail(id) {
       showMention(0);
     };
     document.getElementById("del").onclick = async () => {
-      if (!confirm("Remove this paper from the knowledge base? The PDF stays in the folder and can be processed again later.")) return;
+      if (!confirm("Remove this paper's knowledge-graph facts and knowledge-base paragraphs? The PDF stays in the folder; tick it in the folder tree and click Process selected to add it again.")) return;
       await fetch(`/api/papers/${encodeURIComponent(id)}`, { method: "DELETE" });
       el.innerHTML = '<p class="empty">Removed from the knowledge base.</p>'; refresh(); refreshFolder();
     };

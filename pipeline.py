@@ -287,9 +287,9 @@ def update(mode: str, hashes=None) -> int:
     scan()
     with _select_lock:  # so a double click does not submit the same paper twice
         files = kb.list_files("pending", "error")
-        if hashes is not None:
+        if hashes is not None:  # selected in the UI: papers removed from the knowledge base can come back
             wanted = set(hashes)
-            files = [f for f in files if f["hash"] in wanted]
+            files = [f for f in kb.list_files("pending", "error", "ignored") if f["hash"] in wanted]
         for f in files:
             kb.set_file(f["hash"], status="preparing", note="Looking up metadata...")
     if files:
