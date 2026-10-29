@@ -834,9 +834,11 @@ async function showDetail(id) {
       <button id="openPdf">Open PDF</button> <button id="reproc" title="Process this paper again with the current extraction">Reprocess</button>
       <button class="danger" id="del">Remove from knowledge base</button>`;
     document.getElementById("reproc").onclick = async () => {
-      if (!confirm("Remove this paper from the knowledge base and queue it again? Then click Update.")) return;
-      await fetch(`/api/reprocess/${encodeURIComponent(id)}`, { method: "POST" });
-      el.innerHTML = '<p class="empty">Queued again. Click Update to process it.</p>'; refresh(); refreshFolder();
+      if (!confirm("Let the LLM read this paper again (1 request)? Its current results are replaced.")) return;
+      const r = await fetch(`/api/reprocess/${encodeURIComponent(id)}`, { method: "POST" });
+      el.innerHTML = r.ok ? '<p class="empty">Being processed again; see its progress in the folder tree.</p>'
+        : `<p class="empty" style="color:var(--danger)">${esc((await r.json()).detail)}</p>`;
+      refresh(); refreshFolder();
     };
     bindNodeLinks(el);
     document.getElementById("openPdf").onclick = () => {

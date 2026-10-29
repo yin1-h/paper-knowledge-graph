@@ -302,7 +302,11 @@ def paper(paper_id: str):
 
 @app.post("/api/reprocess/{paper_id:path}")
 def reprocess(paper_id: str):
-    pipeline.reprocess(paper_id)
+    """Let the LLM read a paper again right away (its current results are replaced)."""
+    try:
+        pipeline.reprocess(paper_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
     return {"ok": True}
 
 

@@ -133,12 +133,18 @@ def _done_metas_in(db_path, hashes) -> dict:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
         for h in hashes:
             row = conn.execute("SELECT metadata_json FROM papers WHERE file_hash=?", (h,)).fetchone()
-            if row:
+            if row and _current_format(json.loads(row[0])):
                 out[h] = json.loads(row[0])
         conn.close()
     except Exception:
         traceback.print_exc()
     return out
+
+
+def _current_format(meta) -> bool:
+    """Results of early versions lack the methodology fields; such papers are read again instead of reused."""
+    methods = meta.get("methods") or []
+    return all("key_idea" in m and "steps" in m for m in methods)
 
 
 def reuse(metas=None):
@@ -149,7 +155,7 @@ def reuse(metas=None):
     global _canon_pending
     with _reuse_lock:
         pending = {f["hash"]: f for f in kb.list_files("pending", "error")}
-        found = {h: m for h, m in (metas or {}).items() if h in pending}
+        found = {h: m for h, m in (metas or {}).items() if h in pending and _current_format(m)}
         for db in projects.other_dbs():
             missing = [h for h in pending if h not in found]
             if not missing:
@@ -561,5 +567,10 @@ def ensure_index():
 
 
 def reprocess(pid: str):
-    """Remove a paper from the knowledge base and queue it again (e.g. after a schema change)."""
+    """Remove a paper from the knowledge base and let the LLM read it again right away (e.g. after a schema
+    change)."""
+    paper = kb.get_paper(pid)
+    if paper is None:
+        raise ValueError("Paper not found")
     kb.delete_paper(pid, status="pending")
+    update("now", [paper["file_hash"]])
