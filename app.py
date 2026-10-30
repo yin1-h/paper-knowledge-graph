@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 import agent
 import canon
+import discover
 import graphrag
 import kb
 import llm_local
@@ -292,6 +293,54 @@ def summarize(q: Question):
 def engines():
     """Whether the local model has been downloaded (shown in the UI)."""
     return {"local_ready": llm_local.available(), "local_model": llm_local.model_path().name}
+
+
+# ---------- Finding papers for a task ----------
+
+class PaperSearch(BaseModel):
+    task: str
+    year_from: int | None = None
+
+
+@app.post("/api/discover")
+def discover_papers(q: PaperSearch):
+    """Papers for a research task from Semantic Scholar, OpenAlex, arXiv and Crossref, ranked by meaning."""
+    if not q.task.strip():
+        raise HTTPException(400, "Describe the task first")
+    return discover.search(q.task, q.year_from)
+
+
+class PaperItems(BaseModel):
+    items: list[dict]
+    process: bool = True
+
+
+@app.post("/api/discover/download")
+def discover_download(body: PaperItems):
+    """Download the selected papers' open-access PDFs into <project>/downloaded and process them; papers that
+    cannot be downloaded go on the "download manually" list."""
+    results = discover.download(body.items)
+    paths = [Path(r["path"]) for r in results if r["ok"]]
+    queued = pipeline.update("now", [pipeline.file_hash(p) for p in paths]) if body.process and paths else 0
+    return {"results": results, "queued": queued}
+
+
+@app.get("/api/manual")
+def manual_list():
+    return discover.list_manual()
+
+
+@app.post("/api/manual")
+def manual_add(body: PaperItems):
+    for item in body.items:
+        discover.add_manual(item)
+    return discover.list_manual()
+
+
+@app.delete("/api/manual")
+def manual_remove(key: str):
+    discover.remove_manual(key)
+    return discover.list_manual()
 
 
 # ---------- Papers ----------

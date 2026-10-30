@@ -151,6 +151,22 @@
   .tabs button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
   #findPane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #findPane[hidden] { display: none; }
+  #papersPane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #papersPane[hidden] { display: none; }
+  #papersBox { padding: 10px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; }
+  #papersBox #taskInput { flex: 1 1 100%; }
+  #papersBox #yearFrom { width: 90px; }
+  #paperResults { padding: 8px 12px 16px; }
+  .cand { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin: 8px 0; font-size: 13px; }
+  .cand.sel { border-color: var(--accent); background: #f3f6fe; }
+  .cand .head { display: flex; gap: 6px; align-items: flex-start; }
+  .cand .meta { color: var(--muted); font-size: 12px; margin: 2px 0 0 22px; }
+  .cand .badges { margin: 3px 0 0 22px; }
+  .cand details { margin: 3px 0 0 22px; color: var(--muted); font-size: 12px; }
+  .badge.ok { background: #e3f4e8; color: #145c32; }
+  .badge.warn { background: #fff0d9; color: #8a5300; }
+  .badge.grey { background: #eceff3; color: #555; }
+  .manual { border-left: 3px solid #d9480f; padding: 4px 8px; margin: 6px 0; font-size: 13px; }
   #findBox { padding: 10px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
   #results { padding: 8px 12px 16px; }
   .hit { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin: 8px 0; cursor: pointer; font-size: 13px; }
@@ -288,7 +304,7 @@ Tick files or folders to process only those, or to move them into a new project.
 </div></div>
 
 <aside class="right">
-  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button></div>
+  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Find new papers for a research task and download them">📚 Find papers</button></div>
   <div class="scroll" id="detail"><p class="empty">Click a node in the graph or a paper in the folder tree.</p></div>
   <div id="findPane" hidden>
     <div id="findBox">
@@ -298,6 +314,14 @@ Tick files or folders to process only those, or to move them into a new project.
     <div class="scroll" id="results"><p class="empty">Finds the paragraphs in your papers that answer a question
       (knowledge graph + vector + keyword search, all local). Click a result to open the PDF with the paragraph
       highlighted and the best-matching sentence marked darker. A written summary is optional.</p></div>
+  </div>
+  <div id="papersPane" hidden>
+    <div id="papersBox">
+      <input id="taskInput" type="text" placeholder="Describe a research task in English">
+      <input id="yearFrom" type="number" min="1900" max="2100" placeholder="from year">
+      <button id="taskBtn" class="primary">Search</button>
+    </div>
+    <div class="scroll" id="paperResults"></div>
   </div>
 </aside>
 
@@ -987,13 +1011,150 @@ function showMerges(merges) {
 function showTab(name) {
   document.getElementById("tabDetail").classList.toggle("on", name === "detail");
   document.getElementById("tabFind").classList.toggle("on", name === "find");
+  document.getElementById("tabPapers").classList.toggle("on", name === "papers");
   document.getElementById("detail").hidden = name !== "detail";
   document.getElementById("findPane").hidden = name !== "find";
+  document.getElementById("papersPane").hidden = name !== "papers";
   if (name === "find") document.getElementById("findInput").focus();
+  if (name === "papers") { document.getElementById("taskInput").focus(); if (!paperState.results) loadManual().then(renderPapers); }
   return document.getElementById("detail");
 }
 document.getElementById("tabDetail").onclick = () => showTab("detail");
 document.getElementById("tabFind").onclick = () => showTab("find");
+document.getElementById("tabPapers").onclick = () => showTab("papers");
+
+// ---------- Find papers for a task (discover.py) ----------
+const paperResults = document.getElementById("paperResults"), taskInput = document.getElementById("taskInput");
+let paperState = { results: null, errors: {}, selected: new Set(), manual: [], message: "" };
+const jsonPost = (url, body, method = "POST") =>
+  fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+async function loadManual() {
+  try { paperState.manual = await (await fetch("/api/manual")).json(); } catch { paperState.manual = []; }
+}
+
+function candBadges(p) {
+  const b = [];
+  if (p.in_project) b.push('<span class="badge grey">already in this project</span>');
+  if (p.important) b.push(`<span class="badge classic" title="${esc(p.important)}">★ important</span>`);
+  if (p.downloadable === "yes") b.push(`<span class="badge ok">free PDF${p.preprint_only ? " (preprint version)" : ""}</span>`);
+  else if (p.downloadable === "maybe") b.push('<span class="badge warn" title="Only a publisher PDF link is known: Download tries it; if it needs a subscription, the paper goes on the manual list">publisher PDF (may need access)</span>');
+  else if (p.important && !p.in_project) b.push('<span class="badge must" title="Important, but no free PDF is known: download it with your university access">★ download manually</span>');
+  else b.push('<span class="badge warn">no free PDF: manual download</span>');
+  if (p.on_manual_list) b.push('<span class="badge grey">on the manual list</span>');
+  return b.join("");
+}
+
+function manualBlock() {
+  const m = paperState.manual;
+  if (!m.length) return "";
+  return `<div class="kv"><div class="k">📌 To download manually (${m.length})</div>
+    <div style="color:var(--muted);font-size:12px">Download these with your university access, put the PDFs into the
+      project folder and click Update. A paper leaves this list once it is in the knowledge base.</div>
+    ${m.map(x => `<div class="manual"><a href="#" data-unmark="${esc(x.key)}" title="Remove from this list" style="float:right">✕</a>
+      <a href="${esc(x.url || (x.doi ? "https://doi.org/" + x.doi : "#"))}" target="_blank">${esc(x.title)}</a>
+      <div style="color:var(--muted);font-size:12px">${esc([x.year, x.venue].filter(Boolean).join(" · "))}${x.reason ? " · " + esc(x.reason) : ""}</div></div>`).join("")}</div>`;
+}
+
+function renderPapers() {
+  const st = paperState;
+  if (!st.results) {
+    paperResults.innerHTML = `<p class="empty">Describe a research task (e.g. "LLM agents for transition state search")
+      to find papers in Semantic Scholar, OpenAlex, arXiv and recent journal articles (Crossref), ranked by meaning.
+      Tick papers to download their free PDFs into this project; important papers without a free PDF are marked
+      for manual download.</p>${manualBlock()}`;
+  } else {
+    const errs = Object.keys(st.errors || {});
+    const n = st.selected.size;
+    const missing = st.results.filter(p => p.important && p.downloadable === "no" && !p.in_project).length;
+    paperResults.innerHTML = `
+      ${st.message ? `<div class="notice">${st.message}</div>` : ""}
+      ${errs.length ? `<div class="notice">Not reachable now: ${errs.map(esc).join(", ")} (results come from the other sources)</div>` : ""}
+      <div class="btnrow" style="margin:8px 0">
+        <button id="dlBtn" class="primary" ${n ? "" : "disabled"}>⬇ Download selected (${n})</button>
+        <button id="markBtn" ${n ? "" : "disabled"} title="Put the selected papers on the manual-download list">📌 Mark for manual download</button>
+      </div>
+      <div style="color:var(--muted);font-size:12px">${st.results.length} papers, most relevant first · ${missing} important without a free PDF</div>
+      ${st.results.map((p, i) => `<div class="cand ${st.selected.has(i) ? "sel" : ""}">
+        <div class="head"><input type="checkbox" data-i="${i}" ${st.selected.has(i) ? "checked" : ""} ${p.in_project ? "disabled" : ""}>
+          <a href="${esc(p.link || "#")}" target="_blank">${esc(p.title)}</a></div>
+        <div class="meta">${esc([p.authors, p.year, p.venue].filter(Boolean).join(" · "))}${p.citations != null ? ` · cited ${p.citations}` : ""}${p.percentile != null ? ` · top ${Math.max(0.1, 100 - 100 * p.percentile).toFixed(1)}% in field/year` : ""} · match ${p.relevance.toFixed(2)}${p.important ? ` · ${esc(p.important)}` : ""}</div>
+        <div class="badges">${candBadges(p)}</div>
+        ${p.abstract ? `<details><summary>Abstract</summary>${esc(p.abstract)}…</details>` : ""}</div>`).join("")}
+      ${manualBlock()}`;
+    paperResults.querySelectorAll("input[data-i]").forEach(cb => cb.onchange = () => {
+      cb.checked ? st.selected.add(+cb.dataset.i) : st.selected.delete(+cb.dataset.i);
+      renderPapers();
+    });
+    document.getElementById("dlBtn").onclick = downloadSelected;
+    document.getElementById("markBtn").onclick = async () => {
+      const items = [...st.selected].map(i => st.results[i]);
+      st.manual = await (await jsonPost("/api/manual", { items })).json();
+      items.forEach(p => p.on_manual_list = true);
+      st.selected.clear();
+      st.message = `${items.length} paper(s) put on the manual-download list.`;
+      renderPapers();
+    };
+  }
+  paperResults.querySelectorAll("[data-unmark]").forEach(a => a.onclick = async ev => {
+    ev.preventDefault();
+    paperState.manual = await (await fetch(`/api/manual?key=${encodeURIComponent(a.dataset.unmark)}`, { method: "DELETE" })).json();
+    (paperState.results || []).forEach(p => { if (p.key === a.dataset.unmark) p.on_manual_list = false; });
+    renderPapers();
+  });
+}
+
+async function searchPapers() {
+  const task = taskInput.value.trim();
+  if (!task) return;
+  const btn = document.getElementById("taskBtn");
+  btn.disabled = true;
+  const t0 = Date.now(), text = "Searching 4 sources and ranking by meaning...";
+  paperResults.innerHTML = `<p class="empty" id="paperSearching">${text}</p>`;
+  const tick = setInterval(() => {
+    const el = document.getElementById("paperSearching");
+    if (el) el.textContent = `${text} ${Math.round((Date.now() - t0) / 1000)} s`;
+  }, 1000);
+  try {
+    const yf = document.getElementById("yearFrom").value;
+    const r = await jsonPost("/api/discover", { task, year_from: yf ? +yf : null });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const data = await r.json();
+    await loadManual();
+    Object.assign(paperState, { results: data.results, errors: data.errors, selected: new Set(), message: "" });
+    renderPapers();
+  } catch (e) {
+    paperResults.innerHTML = `<div class="notice">Search failed: ${esc(errText(e))}</div>`;
+  } finally { clearInterval(tick); btn.disabled = false; }
+}
+
+async function downloadSelected() {
+  const st = paperState, items = [...st.selected].map(i => st.results[i]);
+  if (!confirm(`Download ${items.length} paper(s) into the project's "downloaded" folder and process them (about ${items.length} LLM request(s))?`)) return;
+  const btn = document.getElementById("dlBtn");
+  btn.disabled = true;
+  btn.textContent = "Downloading...";
+  try {
+    const r = await jsonPost("/api/discover/download", { items, process: true });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const data = await r.json();
+    const failed = items.filter((p, k) => !data.results[k].ok);
+    items.forEach((p, k) => { if (data.results[k].ok) p.in_project = true; else p.on_manual_list = true; });
+    await loadManual();
+    st.selected.clear();
+    st.message = `Downloaded ${items.length - failed.length} of ${items.length}`
+      + (data.queued ? `; processing ${data.queued} now (see the folder tree).` : ".")
+      + (failed.length ? ` ${failed.length} could not be downloaded and are on the manual list: ${failed.map(p => esc(p.title.slice(0, 60))).join("; ")}.` : "");
+    renderPapers();
+    refreshFolder();
+  } catch (e) {
+    st.message = "Download failed: " + esc(errText(e));
+    renderPapers();
+  }
+}
+
+document.getElementById("taskBtn").onclick = searchPapers;
+taskInput.addEventListener("keydown", e => { if (e.key === "Enter") searchPapers(); });
 
 // ---------- Find passages ----------
 const results = document.getElementById("results"), findInput = document.getElementById("findInput");

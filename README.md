@@ -65,7 +65,29 @@ the PDF open and the paragraph highlighted.
    - **Freeze layout** (top-right of the graph, on by default): the layout is computed once and then stays still,
      instead of the nodes moving all the time. Untick it to let the graph keep arranging itself
    - Node types, references (hide / important only / all) and a text filter
-8. Close the black console window to quit
+8. Right panel → **📚 Find papers**: describe a research task in English (optionally "from year") → Search.
+   - Sources, searched at the same time: Semantic Scholar, OpenAlex, arXiv, and Crossref for journal articles of
+     the last 120 days (DOIs are registered when a paper is published, so new journal papers show up before
+     OpenAlex / Semantic Scholar index them). Results are merged and ranked by meaning (local BGE similarity
+     between the task and title + abstract); off-topic results are dropped. About 15–25 seconds, no LLM
+   - Every result shows authors, year, venue, citations, field/year rank and badges:
+     | Badge | Meaning |
+     |---|---|
+     | ★ important | top 1% by citations in its field and year (OpenAlex), or ≥ 50 citations per year, or a recent paper (this or last year) in a leading journal (Nature / Science family, JACS, Angewandte, Chem, PNAS, Joule, Matter) |
+     | free PDF | an open-access PDF is known (publisher, repository, arXiv, ChemRxiv); "(preprint version)" when only the preprint is free |
+     | publisher PDF (may need access) | only a publisher link is known; Download tries it |
+     | ★ download manually | important, but no free PDF is known: get it with your university access |
+     | already in this project | the paper is in the knowledge base |
+   - Tick papers → **⬇ Download selected**: the PDFs are saved to `downloaded\` in the project folder and
+     processed right away (1 LLM request each). A download only counts if the file is a PDF whose first pages
+     contain the paper's title (not a login page or a supplementary file)
+   - Papers that cannot be downloaded, and papers you mark with **📌 Mark for manual download**, go on the
+     **To download manually** list (with DOI links and why). Put the PDF into the project folder and click
+     Update; the paper leaves the list once it is in the knowledge base
+   - Optional in `.env`: `SEMANTIC_SCHOLAR_API_KEY` (the shared Semantic Scholar limit often answers "too many
+     requests"; the other sources still work), `UNPAYWALL_EMAIL` (lets Unpaywall find more legal open-access
+     copies)
+9. Close the black console window to quit
 
 ## Connect an AI assistant (MCP)
 
@@ -277,7 +299,8 @@ ontologies yet. `ONTOLOGY_LINKING=off` in `.env` switches the lookups off.
 **Tables inside `knowledge_base.db`** (see the top of `kb.py`): `files` (state of every PDF), `papers`, `nodes`,
 `edges`, `mentions` (verbatim sentences + position in the PDF), `passages` (paragraphs, FTS5 full-text index),
 `vectors`, `links` (graph ↔ paragraph pointers), `aliases` (merged synonyms), `communities`, `batches`,
-`ontology_lookup` / `ontology_terms` (cached ontology matches and terms).
+`ontology_lookup` / `ontology_terms` (cached ontology matches and terms), `manual_downloads` (papers to
+download by hand).
 
 ## Tools and libraries
 
@@ -310,6 +333,7 @@ ontologies yet. `ONTOLOGY_LINKING=off` in `.env` switches the lookups off.
 | `metadata.py` | DOI / arXiv ids by rules, OpenAlex / Semantic Scholar lookup with title verification |
 | `extractor.py` | fixed entity / relation types, JSON schema, all LLM calls via LiteLLM (model per task), Gemini Batch |
 | `canon.py` | synonym merging: acronym rule + vector candidates + LLM mapping + check, NetworkX merge |
+| `discover.py` | Find papers: search Semantic Scholar / OpenAlex / arXiv / Crossref, rank by meaning, flag important papers, download open-access PDFs, "download manually" list |
 | `ontology.py` | ontology alignment (TIB Terminology Service): primary term, cross-references, is_a classes, RDF export |
 | `locate.py` | finds quoted sentences in the PDF (paragraph and line positions for highlighting) |
 | `kb.py` | knowledge base (SQLite file `knowledge_base.db`) |

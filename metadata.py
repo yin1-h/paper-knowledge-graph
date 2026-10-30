@@ -14,6 +14,7 @@ Steps:
 """
 import os
 import re
+import unicodedata
 from difflib import SequenceMatcher
 
 import pymupdf
@@ -33,8 +34,9 @@ def norm_title(title: str) -> str:
 
 
 def _compact(text: str) -> str:
-    """Remove all spaces and punctuation, so "model-\\nling" matches "modelling"."""
-    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+    """Remove all spaces and punctuation, so "model-\\nling" matches "modelling" (NFKC turns the "ﬂ" ligature
+    into "fl")."""
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", text or "").lower())
 
 
 # ---------- 1. Reading the PDF ----------
