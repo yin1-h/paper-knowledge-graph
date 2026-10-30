@@ -1,5 +1,6 @@
 """Processing pipeline: scan the papers folder -> look up metadata (no LLM) -> LLM extraction (Batch or now)
--> canonicalize entities -> locate source sentences -> write to the knowledge base."""
+-> canonicalize entities -> locate source sentences -> write to the knowledge base -> align entities to
+ontologies (once per run, ontology.py)."""
 import hashlib
 import json
 import threading
@@ -16,6 +17,7 @@ import graphrag
 import kb
 import llm_local
 import metadata
+import ontology
 import search
 from locate import locate_mentions
 
@@ -522,6 +524,7 @@ def finish_when_idle():
                 _merge_synonyms()
             except Exception:
                 traceback.print_exc()
+        link_ontologies()
         graphrag.refresh_communities(on_status=lambda text: index_status.update(text=text))
     except graphrag.Stopped:
         pass
@@ -549,13 +552,27 @@ def backfill_percentiles():
         kb.update_reference_ranks(p["id"], meta)
 
 
+def link_ontologies():
+    """Align entities to ontology terms (only entities not looked up yet need the network; at most one LLM
+    request for uncertain matches), rebuild the ontology layer of the graph and give new class nodes vectors."""
+    try:
+        counts = ontology.link_all(on_status=lambda text: index_status.update(text=text), stop=graphrag.STOP.is_set)
+        if counts:
+            graphrag.update_node_vectors()
+            print("Ontology alignment:", counts)
+    except Exception:
+        traceback.print_exc()
+
+
 def ensure_index():
-    """Runs in the background on start: build missing chunk vectors, pointers and topic communities."""
+    """Runs in the background on start: build missing chunk vectors, pointers, ontology links and topic
+    communities."""
     with _community_lock:
         try:
             backfill_percentiles()
         except Exception:
             traceback.print_exc()
+        link_ontologies()
         try:
             graphrag.ensure_all(on_status=lambda text: index_status.update(text=text))
         except graphrag.Stopped:

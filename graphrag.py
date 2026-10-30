@@ -27,7 +27,8 @@ import kb
 import locate
 import search
 
-SEMANTIC_TYPES = {"method", "task", "dataset", "metric", "result", "material", "condition", "concept", "keyword", "field"}
+SEMANTIC_TYPES = {"method", "task", "dataset", "metric", "result", "material", "condition", "concept", "keyword", "field",
+                  "class"}  # class = ontology class (ontology.py)
 STRUCTURAL = {"authored", "affiliated_with", "published_in", "cites", "in_field", "has_keyword"}  # not followed when expanding
 MAX_NAME_LINKS = 40     # at most this many chunks per entity and paper (by name; ranked by relevance at query time)
 MAX_SUMMARIES_PER_RUN = 12

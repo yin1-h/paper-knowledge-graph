@@ -106,7 +106,8 @@ once whether to use it. To use it from any folder instead:
 | 5. Locate sentences | every sentence the LLM quoted is located in the PDF | quotes that cannot be found are flagged (catches invented quotes) |
 | 6. Knowledge base | paragraphs + full-text index (SQLite FTS5) + local vectors + graph ↔ paragraph pointers | fast, local retrieval; each paper is searchable as soon as it is done |
 | 7. Canonicalization | once all papers of the run are done: merge synonyms across the whole project (see below) | one connected global graph, only 1–2 LLM requests per run |
-| 8. Topic communities | regroup the graph and summarise changed communities | overview for broad questions |
+| 8. Ontology alignment | link entities to standard chemistry ontology terms (see below) | shared ids, is_a classes connect papers, RDF export |
+| 9. Topic communities | regroup the graph and summarise changed communities | overview for broad questions |
 
 ## Knowledge-base architecture: graph + vector (GraphRAG)
 
@@ -203,6 +204,42 @@ setting with recommended models.
 - When a quota is used up, the program says so and tries `FALLBACK_MODELS`; models that just failed are skipped
   for a while
 
+### Ontology alignment
+
+After synonym merging, entities are linked to terms of standard chemistry ontologies from the Ontologies4Chem /
+NFDI4Chem landscape. Terms are looked up in the [TIB Terminology Service](https://terminology.tib.eu/ts/) (OLS
+API, free, no key); results are cached in the knowledge base, so each entity is looked up once.
+
+| Entity type | Ontologies searched (highest priority first) |
+|---|---|
+| material | ChEBI (substances) |
+| method | EMMO Atomistic > Gainesville Core > VOC4CAT (computational chemistry) |
+| task | RXNO > MOP (reactions) > Atomistic > Gainesville Core > VOC4CAT |
+| concept | ChEBI > RXNO > MOP > UO (units) > Atomistic > Gainesville Core > VOC4CAT |
+| metric | UO > Atomistic > Gainesville Core > VOC4CAT |
+| condition | UO |
+
+These ontologies are built on different upper-level frameworks (BFO/OBO, EMMO, Gainesville Core, SKOS
+vocabularies), so they are **aligned, not merged**:
+
+- Each entity gets at most one **primary term**, by the priority above. Exact matches in other ontologies are kept
+  as cross-references ("Same term in").
+- A term links automatically only if its label or a synonym equals one of the entity's names (canonical name,
+  merged spellings, both parts of "Full Name (ACR)"). Very short synonyms (≤ 5 characters, often ambiguous
+  abbreviations) and close candidates (string similarity ≥ 0.8, same numbers) are checked in **one LLM request
+  per run** (CANON_MODEL): exact, close (stored as a close term only, e.g. "alpha-pinene ozonolysis" ~
+  MOP "alkene ozonolysis") or none. Decisions are cached.
+- **is_a classes** come only from the ontology of the primary term, up to 3 levels. Top classes (no parents in
+  their ontology) are too generic and left out; deeper ancestors are kept only when two or more entities share
+  them. They appear as "Ontology class" nodes with `is_a` edges and are rebuilt after every run.
+- "⬇ Export RDF" (graph tools) downloads the graph as Turtle: entities, relations, and the alignment as
+  `skos:exactMatch` / `skos:closeMatch` (never `owl:sameAs`, which would assert logical identity across
+  incompatible ontologies).
+
+Coverage depends on the field: substances, named reactions and units are well covered; core concepts of
+computational chemistry (transition state search, NEB, IRC, potential energy surface) are not in any of these
+ontologies yet. `ONTOLOGY_LINKING=off` in `.env` switches the lookups off.
+
 ## Code structure
 
 ```
@@ -220,7 +257,8 @@ setting with recommended models.
    │     ├── kb.py          write papers, nodes, edges, sentences into SQLite
    │     ├── search.py      split the PDF into paragraphs + full-text index (SQLite FTS5)
    │     ├── graphrag.py    paragraph vectors, graph ↔ paragraph pointers          [local embeddings]
-   │     └── at the end of the run: canon.py (merge synonyms, NetworkX) + topic communities (Louvain)
+   │     └── at the end of the run: canon.py (merge synonyms, NetworkX), ontology.py (link entities to
+   │         ChEBI / RXNO / MOP / UO / ... via the TIB Terminology Service) + topic communities (Louvain)
    │
    └── agent.py      "Find passages": graphrag.retrieve() (graph + vector + keyword, all local)
          └── optional summary: llm_local.py (local model on the CPU), extractor.generate_text (cloud LLM)
@@ -238,7 +276,8 @@ setting with recommended models.
 
 **Tables inside `knowledge_base.db`** (see the top of `kb.py`): `files` (state of every PDF), `papers`, `nodes`,
 `edges`, `mentions` (verbatim sentences + position in the PDF), `passages` (paragraphs, FTS5 full-text index),
-`vectors`, `links` (graph ↔ paragraph pointers), `aliases` (merged synonyms), `communities`, `batches`.
+`vectors`, `links` (graph ↔ paragraph pointers), `aliases` (merged synonyms), `communities`, `batches`,
+`ontology_lookup` / `ontology_terms` (cached ontology matches and terms).
 
 ## Tools and libraries
 
@@ -271,6 +310,7 @@ setting with recommended models.
 | `metadata.py` | DOI / arXiv ids by rules, OpenAlex / Semantic Scholar lookup with title verification |
 | `extractor.py` | fixed entity / relation types, JSON schema, all LLM calls via LiteLLM (model per task), Gemini Batch |
 | `canon.py` | synonym merging: acronym rule + vector candidates + LLM mapping + check, NetworkX merge |
+| `ontology.py` | ontology alignment (TIB Terminology Service): primary term, cross-references, is_a classes, RDF export |
 | `locate.py` | finds quoted sentences in the PDF (paragraph and line positions for highlighting) |
 | `kb.py` | knowledge base (SQLite file `knowledge_base.db`) |
 | `search.py` | bottom layer: paragraph chunks + full-text index (BM25) |

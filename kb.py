@@ -19,6 +19,8 @@ Tables:
   aliases     alternative names merged away during canonicalization -> canonical name, see canon.py
   communities topic communities of the graph and their summaries (like Microsoft GraphRAG community
               summaries), see graphrag.py
+  ontology_lookup / ontology_terms
+              cached ontology matches of entities and ontology terms, see ontology.py
 Entities with the same (canonical) name become the same node, so papers connect into one large graph.
 """
 import json
@@ -36,6 +38,7 @@ _lock = threading.Lock()     # several jobs may write at the same time
 changes = {"n": 0}           # incremented on every write, so the in-memory vector cache knows when to reload
 
 # Name of the edge between a paper and each kind of entity
+MAX_CLASS_DEPTH = 4  # levels of ontology classes above an entity (ontology.py keeps at most 3)
 PAPER_EDGE = {"task": "addresses", "dataset": "uses_dataset", "metric": "evaluated_with", "result": "reports",
               "material": "studies", "condition": "has_condition", "concept": "mentions"}
 
@@ -408,9 +411,14 @@ def _remove_paper(conn, pid: str):
         conn.execute("UPDATE nodes SET props_json=? WHERE id=?", (json.dumps(props, ensure_ascii=False), row["id"]))
     # If other papers still cite it, keep it as a placeholder; otherwise delete it with all orphaned nodes
     conn.execute("UPDATE nodes SET props_json=json_set(props_json,'$.in_kb',json('false')) WHERE id=?", (pid,))
-    conn.execute("""DELETE FROM nodes WHERE id NOT IN (SELECT source FROM edges)
-                    AND id NOT IN (SELECT target FROM edges)
+    # (is_a edges to ontology classes do not keep an entity alive; see ontology.py)
+    conn.execute("""DELETE FROM nodes WHERE type != 'class'
+                    AND id NOT IN (SELECT source FROM edges WHERE paper_id != 'ontology')
+                    AND id NOT IN (SELECT target FROM edges WHERE paper_id != 'ontology')
                     AND id NOT IN (SELECT id FROM papers)""")
+    for _ in range(MAX_CLASS_DEPTH):  # then the ontology classes nobody points to any more
+        conn.execute("DELETE FROM edges WHERE source NOT IN (SELECT id FROM nodes) OR target NOT IN (SELECT id FROM nodes)")
+        conn.execute("DELETE FROM nodes WHERE type='class' AND id NOT IN (SELECT target FROM edges)")
 
 
 def delete_paper(pid: str, status="ignored"):

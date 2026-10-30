@@ -244,6 +244,7 @@ Tick files or folders to process only those, or to move them into a new project.
       </div>
       <div class="btnrow">
         <button id="canonBtn" title="Merge different spellings of the same entity (abbreviation / full name / formula ...) into one node">🔗 Merge synonyms</button>
+        <button id="rdfBtn" title="Download the knowledge graph as RDF Turtle, with ontology links as skos:exactMatch / skos:closeMatch">⬇ Export RDF</button>
       </div>
     </details>
   </div>
@@ -305,12 +306,12 @@ const COLORS = {
   paper: "#3b6fe0", author: "#e07b39", institution: "#8e5cc7", venue: "#2b9c8f",
   field: "#c7457a", keyword: "#7a8699", method: "#2e8b57", dataset: "#c9a227",
   concept: "#5a9bd8", task: "#d0644f", metric: "#9a7b4f",
-  result: "#b5651d", material: "#6d4c41", condition: "#00838f",
+  result: "#b5651d", material: "#6d4c41", condition: "#00838f", class: "#9e9d24",
 };
 const LABELS = {
   paper: "Paper", author: "Author", institution: "Institution", venue: "Venue", field: "Field",
   keyword: "Keyword", method: "Method / model", dataset: "Dataset", concept: "Concept", task: "Task", metric: "Metric",
-  result: "Result", material: "Material / system", condition: "Condition",
+  result: "Result", material: "Material / system", condition: "Condition", class: "Ontology class",
 };
 // Fixed relation types (same as RELATION_TYPES in extractor.py) plus the structural paper <-> entity relations
 const REL_LABELS = {
@@ -320,7 +321,7 @@ const REL_LABELS = {
   proposes: "proposes", uses_method: "uses method", addresses: "addresses task", uses_dataset: "uses dataset",
   evaluated_with: "evaluated with", reports: "reports", studies: "studies", has_condition: "has condition",
   mentions: "mentions", has_keyword: "keyword", cites: "cites", authored: "authored", affiliated_with: "affiliated with",
-  published_in: "published in", in_field: "field",
+  published_in: "published in", in_field: "field", is_a: "is a",
 };
 const SEMANTIC = new Set(["based_on", "improves_on", "outperforms", "compared_with", "applied_to", "evaluated_on",
                           "measured_by", "part_of", "uses", "achieves", "under_condition", "proposes"]);
@@ -858,7 +859,8 @@ async function showDetail(id) {
                    ref_citation_count: "Citations", citation_count: "Citations", fwci: "FWCI (field-weighted citation impact)" };
     let extra = Object.entries(SHOW).filter(([k]) => n[k] != null && n[k] !== "")
       .map(([k, label]) => kv(label, esc(n[k]))).join("")
-      + (n.percentile != null ? kv("Rank in its field and year", `top ${Math.max(0.1, 100 - 100 * n.percentile).toFixed(1)}%`) : "");
+      + (n.percentile != null ? kv("Rank in its field and year", `top ${Math.max(0.1, 100 - 100 * n.percentile).toFixed(1)}%`) : "")
+      + ontologyBlock(n.ontology);
     if (n.type === "paper") {
       const badge = refBadge(n);
       extra = (badge ? `<span class="badge ${badge === "classic" ? "classic" : "must"}">${refMark(n)} ${badge}</span>` : "")
@@ -876,6 +878,15 @@ async function showDetail(id) {
     bindNodeLinks(el);
     bindMentions(el);
   }
+}
+
+// Ontology alignment (ontology.py): primary term, exact matches in other ontologies, close matches
+function ontologyBlock(o) {
+  if (!o) return "";
+  const term = t => `<a href="${esc(t.url)}" target="_blank" title="${esc(t.iri)}">${esc(t.id)}</a> ${esc(t.label)} <span style="color:var(--muted)">(${esc(t.ontology)})</span>`;
+  return (o.primary ? kv("Ontology term", term(o.primary) + (o.primary.how === "LLM" ? ' <span style="color:var(--muted)">· confirmed by the LLM</span>' : "")) : "")
+    + (o.xrefs && o.xrefs.length ? kv("Same term in", o.xrefs.map(term).join("<br>")) : "")
+    + (o.close && o.close.length ? kv("Close term (not the same)", o.close.map(term).join("<br>")) : "");
 }
 
 async function aliasesLine(n) {
@@ -1258,6 +1269,7 @@ document.getElementById("search").oninput = draw;
 document.getElementById("showRefs").onchange = draw;
 document.getElementById("methodBtn").onclick = showMethodology;
 document.getElementById("commBtn").onclick = showCommunities;
+document.getElementById("rdfBtn").onclick = () => { location.href = "/api/export/rdf"; };
 document.getElementById("canonBtn").onclick = async () => {
   const btn = document.getElementById("canonBtn");
   btn.disabled = true; btn.textContent = "Merging... (1-2 LLM requests)";

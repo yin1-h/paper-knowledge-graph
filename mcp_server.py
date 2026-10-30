@@ -158,8 +158,9 @@ def find_passages(question: str, project: str = "", k: int = 8) -> dict:
 
 @mcp.tool()
 def explore_entity(name: str, project: str = "") -> dict:
-    """A method, task, dataset, metric, material or concept in the knowledge graph: its description and every
-    relation to other entities, with the papers that state it. Use it to see what is known about something."""
+    """A method, task, dataset, metric, material, concept or ontology class in the knowledge graph: its
+    description, its standard ontology term (ChEBI, RXNO, MOP, UO, ...) if one was found, and every relation to
+    other entities (including is_a to ontology classes), with the papers that state it."""
     with _quiet():
         pname = _open(project)
         graph = kb.get_graph()
@@ -185,8 +186,12 @@ def explore_entity(name: str, project: str = "") -> dict:
         rel.append({"source": nodes[e["source"]]["label"], "relation": e["relation"],
                     "target": nodes[e["target"]]["label"],
                     "papers": [titles.get(p, p) for p in e["papers"]]})
+    onto = node.get("ontology") or {}
     return {"project": pname, "name": node["label"], "type": node["type"],
             "description": node.get("description", ""), "also_written_as": aliases,
+            "ontology_term": {k: onto["primary"][k] for k in ("id", "label", "ontology", "iri")} if onto.get("primary") else None,
+            "same_term_in": [x["id"] for x in onto.get("xrefs", [])],
+            "close_terms": [x["id"] for x in onto.get("close", [])],
             "relations": rel[:80]}
 
 

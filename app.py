@@ -25,6 +25,7 @@ import canon
 import graphrag
 import kb
 import llm_local
+import ontology
 import pipeline
 import projects
 import extractor
@@ -205,6 +206,14 @@ def node_chunks(ref: str):
 def canonicalize():
     """Canonicalize all entities already in the knowledge base (merge synonyms)."""
     return {"merges": pipeline.canonicalize_all()}
+
+
+@app.get("/api/export/rdf")
+def export_rdf():
+    """The knowledge graph as RDF Turtle, with ontology alignments as skos:exactMatch / skos:closeMatch."""
+    name = projects._load().get("current") or "project"
+    return Response(ontology.export_turtle(name), media_type="text/turtle", headers={
+        "Content-Disposition": f'attachment; filename="{"".join(c if c.isalnum() else "_" for c in name)}.ttl"'})
 
 
 @app.get("/api/merges")
