@@ -377,11 +377,22 @@ PICK_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["pi
 
 def _queries(question):
     from extractor import generate_text
-    prompt = ("Rewrite this research question into 4 different literature-search queries of 3-8 words each, as a "
-              "researcher would type them into Google Scholar: use the field's technical terms, synonyms and common "
-              "abbreviations, and cover the main aspects of the question. English only.\n\nQuestion: " + question)
+    prompt = ("Split this research question into its aspects (e.g. the method or tool, the system studied, the task) "
+              "and write 4-6 short literature-search queries of 2-5 words, one or two per aspect, as a researcher "
+              "would type them into Google Scholar. Databases only return papers that contain ALL words of a query, "
+              "so never combine several aspects in one query. If the question names a specific tool, software, "
+              "method or dataset, one query must be just that name. Use the field's technical terms, synonyms and "
+              "common abbreviations. English only.\n\nQuestion: " + question)
     queries = json.loads(generate_text(prompt, json_schema=QUERY_SCHEMA, timeout_ms=60_000, task="answer"))["queries"]
-    return [q.strip() for q in queries if q.strip()][:5]
+    return [q.strip() for q in queries if q.strip()][:6]
+
+
+def _named(question):
+    """Names the question mentions explicitly: text in parentheses and CamelCase / mixed-case tool names
+    (ChemTraYzer, ReaxFF, AutoMeKin). Searched on their own, because a database query must match all its words."""
+    names = [m.strip() for m in re.findall(r"\(([^()]{2,40})\)", question)]
+    names += re.findall(r"\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9-]*\b", question)
+    return [n for n in dict.fromkeys(names) if len(n) >= 3]
 
 
 def _openalex_ids(items):
@@ -486,6 +497,8 @@ def _pick(question, shortlist):
               "read first: the works that define or answer the question - foundational methods, the current best "
               "approaches, the benchmarks or datasets used, a good survey, and the most important recent advances. "
               "Prefer papers that are directly about the question; skip papers that only share words with it. "
+              "Cover every aspect of the question: if it names a tool or method, include its main papers; include the "
+              "work on the system studied; do not pick generally famous papers that are only loosely related. "
               "For each pick give its number, its role, and why it matters for this question (max 25 words).\n\n"
               f"Question: {question}\n\nCandidates:\n" + "\n".join(lines))
     picks = json.loads(generate_text(prompt, json_schema=PICK_SCHEMA, timeout_ms=120_000, task="answer"))["picks"]
@@ -501,7 +514,7 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None) -> di
         queries = _queries(question)
     except Exception as e:
         queries, notes = [], [f"Search queries not expanded ({type(e).__name__}); searched the question only"]
-    queries = list(dict.fromkeys([question] + queries))
+    queries = list(dict.fromkeys([question] + _named(question) + queries))[:8]
     results, errors = [], {}
     for n, q in enumerate(queries):
         on_status(f"Searching ({n + 1}/{len(queries)}): {q}")
