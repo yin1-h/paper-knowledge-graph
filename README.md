@@ -78,6 +78,17 @@ the PDF open and the paragraph highlighted.
      | publisher PDF (may need access) | only a publisher link is known; Download tries it |
      | ★ download manually | important, but no free PDF is known: get it with your university access |
      | already in this project | the paper is in the knowledge base |
+   - **★ Key papers** (instead of Search) picks the 5–10 papers to read first, each with its role (foundational,
+     state of the art, benchmark or dataset, survey, recent advance, closely related) and why it matters:
+     1. the LLM rewrites the question into 4 search queries (synonyms, technical terms)
+     2. every query is searched in all sources; results are merged
+     3. ranked by meaning (BGE) against the original question
+     4. citation snowball (OpenAlex) from the 10 most relevant papers: works they cite together (foundations) and
+        newer works citing several of them (recent advances)
+     5. one score from relevance, field-normalized impact, co-citation and recency; near-duplicates removed
+     6. the LLM chooses the key papers from the 25 best candidates
+     About 2 LLM requests (`ANSWER_MODEL`) and 1–2 minutes (longer when the LLM quota forces fallbacks). Steps 4
+     and the field ranks need OpenAlex: set `OPENALEX_API_KEY`, its shared budget is often used up
    - Tick papers → **⬇ Download selected**: the PDFs are saved to `downloaded\` in the project folder and
      processed right away (1 LLM request each). A download only counts if the file is a PDF whose first pages
      contain the paper's title (not a login page or a supplementary file)

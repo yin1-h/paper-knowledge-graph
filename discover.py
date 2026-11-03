@@ -18,6 +18,8 @@ UNPAYWALL_EMAIL is set in .env) and keeps the first response that really is a PD
 <project folder>/downloaded/; papers that cannot be downloaded are put on the "download manually" list
 (manual_downloads table), which forgets a paper as soon as it is in the knowledge base.
 """
+import json
+import math
 import os
 import re
 import time
@@ -98,29 +100,31 @@ def search_semantic_scholar(task, year_from=None):
     return out
 
 
+OA_FIELDS = ("id,doi,display_name,publication_year,publication_date,primary_location,best_oa_location,locations,"
+             "cited_by_count,abstract_inverted_index,authorships,citation_normalized_percentile,fwci")
+
+
+def _from_openalex(w, source="OpenAlex"):
+    pdfs = [loc.get("pdf_url") for loc in [w.get("best_oa_location") or {}] + (w.get("locations") or [])
+            if loc.get("is_oa") and loc.get("pdf_url")]
+    rank = metadata._percentile(w)
+    return _item(title=w.get("display_name"), year=str(w.get("publication_year") or ""),
+                 date=w.get("publication_date"),
+                 venue=((w.get("primary_location") or {}).get("source") or {}).get("display_name"),
+                 authors=_authors([a["author"]["display_name"] for a in w.get("authorships") or []]),
+                 doi=w.get("doi"), abstract=metadata._abstract(w.get("abstract_inverted_index")),
+                 citations=w.get("cited_by_count"), percentile=rank["percentile"],
+                 top_1_percent=rank["top_1_percent"], pdf_urls=list(dict.fromkeys(pdfs)), url=w.get("id"),
+                 sources=[source])
+
+
 def search_openalex(task, year_from=None):
-    params = {"search": task, "per-page": LIMIT,
-              "select": "id,doi,display_name,publication_year,publication_date,primary_location,best_oa_location,"
-                        "locations,cited_by_count,abstract_inverted_index,authorships,"
-                        "citation_normalized_percentile,fwci"}
+    params = {"search": task, "per-page": LIMIT, "select": OA_FIELDS}
     if year_from:
         params["filter"] = f"publication_year:>{int(year_from) - 1}"
     r = metadata._oa("/works", params)
     r.raise_for_status()
-    out = []
-    for w in r.json().get("results") or []:
-        pdfs = [loc.get("pdf_url") for loc in [w.get("best_oa_location") or {}] + (w.get("locations") or [])
-                if loc.get("is_oa") and loc.get("pdf_url")]
-        rank = metadata._percentile(w)
-        out.append(_item(title=w.get("display_name"), year=str(w.get("publication_year") or ""),
-                         date=w.get("publication_date"),
-                         venue=((w.get("primary_location") or {}).get("source") or {}).get("display_name"),
-                         authors=_authors([a["author"]["display_name"] for a in w.get("authorships") or []]),
-                         doi=w.get("doi"), abstract=metadata._abstract(w.get("abstract_inverted_index")),
-                         citations=w.get("cited_by_count"), percentile=rank["percentile"],
-                         top_1_percent=rank["top_1_percent"], pdf_urls=list(dict.fromkeys(pdfs)), url=w.get("id"),
-                         sources=["OpenAlex"]))
-    return out
+    return [_from_openalex(w) for w in r.json().get("results") or []]
 
 
 STOP = {"a", "an", "the", "of", "for", "and", "or", "in", "on", "with", "to", "by", "using", "via", "from", "how"}
@@ -267,27 +271,60 @@ def _in_project():
     return {metadata.norm_title(r["title"]) for r in rows}, {(r["doi"] or "").lower() for r in rows if r["doi"]}
 
 
-def search(task: str, year_from=None) -> dict:
-    """Search all sources at the same time; returns {results, errors}."""
-    task = task.strip()
+def _search_sources(task, year_from, sources=SOURCES):
+    """All sources at the same time: (results, {source: error})."""
     results, errors = [], {}
-    with ThreadPoolExecutor(len(SOURCES)) as pool:
-        futures = {name: pool.submit(fn, task, year_from) for name, fn in SOURCES.items()}
+    with ThreadPoolExecutor(len(sources)) as pool:
+        futures = {name: pool.submit(SOURCES[name], task, year_from) for name in sources}
         for name, f in futures.items():
             try:
                 results += f.result()
             except Exception as e:
                 errors[name] = f"{type(e).__name__}: {str(e)[:120]}"
+    return results, errors
+
+
+def _text(i):
+    return f"{i['title']}. {i['abstract'][:400]}"  # title + start of the abstract (short: fast on the CPU)
+
+
+def _rank(items, question, prefilter=0):
+    """Similarity of every item to the question (BGE). With prefilter, titles alone are compared first and only
+    the best `prefilter` items are compared with title + abstract (embedding hundreds of abstracts is slow)."""
+    if not items:
+        return items
+    qv = embed.encode_query(question)
+    if prefilter and len(items) > prefilter:
+        sims = embed.encode([i["title"] for i in items]) @ qv
+        items = [i for _, i in sorted(zip(sims.tolist(), items), key=lambda x: -x[0])[:prefilter]]
+    vecs = embed.encode([_text(i) for i in items])
+    for i, v, s in zip(items, vecs, (vecs @ qv).tolist()):
+        i["relevance"], i["_vec"] = round(float(s), 3), v
+    return items
+
+
+def search(task: str, year_from=None) -> dict:
+    """Search all sources at the same time; returns {results, errors}."""
+    task = task.strip()
+    results, errors = _search_sources(task, year_from)
     items = _merge(results)
     try:
         _complete_from_openalex(items)
     except requests.RequestException:
         pass
-    if items:
-        # title + start of the abstract (short texts: fast on the CPU)
-        sims = embed.encode([f"{i['title']}. {i['abstract'][:400]}" for i in items]) @ embed.encode_query(task)
-        for i, s in zip(items, sims):
-            i["relevance"] = round(float(s), 3)
+    items = _rank(items, task)
+    _flag(items)
+    items = [i for i in items if i["relevance"] >= RELEVANT] or items  # off-topic hits only if nothing better
+    items.sort(key=lambda i: -i["relevance"])
+    return {"results": [_public(i) for i in items[:SHOW]], "errors": errors}
+
+
+def _public(item):
+    return {k: v for k, v in item.items() if not k.startswith("_")}
+
+
+def _flag(items):
+    """Badges shown in the UI: importance, free PDF, already in the project, on the manual list."""
     titles, dois = _in_project()
     manual = {r["key"] for r in list_manual()}
     for i in items:
@@ -301,9 +338,208 @@ def search(task: str, year_from=None) -> dict:
         i["on_manual_list"] = i["key"] in manual
         i["link"] = f"https://doi.org/{i['doi']}" if i["doi"] and not i["arxiv_id"] else i["url"]
         i["abstract"] = i["abstract"][:600]
-    items = [i for i in items if i["relevance"] >= RELEVANT] or items  # off-topic hits only if nothing better
-    items.sort(key=lambda i: -i["relevance"])
-    return {"results": items[:SHOW], "errors": errors}
+
+
+# ---------- Key papers: the few most important papers for a question ----------
+#  1. the LLM rewrites the question into a few search queries (synonyms, technical terms)
+#  2. every query is searched in all sources; results are merged
+#  3. ranked by meaning (BGE) against the original question
+#  4. citation snowball (OpenAlex) from the most relevant papers: works they cite together (foundations) and new
+#     works that cite several of them (recent advances)
+#  5. one score from relevance, field-normalized impact, co-citation and recency; near-duplicates removed (MMR)
+#  6. the LLM picks the key papers from the best candidates and says what role each plays
+# About 2 LLM requests (KEY_MODEL task "answer") and 1-2 minutes.
+
+SEEDS = 10          # most relevant papers the citation snowball starts from
+POOL = 120          # candidates compared with title + abstract
+SHORTLIST = 25      # candidates the LLM chooses from
+ROLES = ["foundational", "state of the art", "benchmark or dataset", "survey", "recent advance", "closely related"]
+
+QUERY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["queries"], "properties": {
+    "queries": {"type": "array", "items": {"type": "string"}}}}
+PICK_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["picks"], "properties": {"picks": {
+    "type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["n", "role", "why"],
+                               "properties": {"n": {"type": "integer"}, "role": {"type": "string", "enum": ROLES},
+                                              "why": {"type": "string"}}}}}}
+
+
+def _queries(question):
+    from extractor import generate_text
+    prompt = ("Rewrite this research question into 4 different literature-search queries of 3-8 words each, as a "
+              "researcher would type them into Google Scholar: use the field's technical terms, synonyms and common "
+              "abbreviations, and cover the main aspects of the question. English only.\n\nQuestion: " + question)
+    queries = json.loads(generate_text(prompt, json_schema=QUERY_SCHEMA, timeout_ms=60_000, task="answer"))["queries"]
+    return [q.strip() for q in queries if q.strip()][:5]
+
+
+def _openalex_ids(items):
+    """OpenAlex work ids of items (from the result itself, else by DOI)."""
+    ids = {}
+    todo = {}
+    for i in items:
+        if (i["url"] or "").startswith("https://openalex.org/"):
+            ids[id(i)] = i["url"].rsplit("/", 1)[-1]
+        elif i["doi"]:
+            todo[i["doi"]] = i
+    dois = list(todo)
+    for k in range(0, len(dois), 50):
+        r = metadata._oa("/works", {"filter": "doi:" + "|".join(dois[k:k + 50]), "per-page": 50, "select": "id,doi"})
+        if r.status_code == 200:
+            for w in r.json().get("results") or []:
+                item = todo.get((w.get("doi") or "").replace("https://doi.org/", "").lower())
+                if item:
+                    ids[id(item)] = w["id"].rsplit("/", 1)[-1]
+    return ids
+
+
+def _works(ids, fields=OA_FIELDS):
+    out = []
+    ids = list(ids)
+    for k in range(0, len(ids), 50):
+        r = metadata._oa("/works", {"filter": "openalex:" + "|".join(ids[k:k + 50]), "per-page": 50, "select": fields})
+        if r.status_code == 200:
+            out += r.json().get("results") or []
+    return out
+
+
+def _snowball(seeds, year_from=None):
+    """Works cited by 2+ seeds (foundations) and works citing 2+ seeds (recent advances), as items with
+    co_cited / cites_seeds counts."""
+    ids = _openalex_ids(seeds)
+    seed_ids = [ids[id(s)] for s in seeds if id(s) in ids]
+    if len(seed_ids) < 2:
+        return []
+    backward = {}
+    for w in _works(seed_ids, "id,referenced_works"):
+        for ref in w.get("referenced_works") or []:
+            backward[ref.rsplit("/", 1)[-1]] = backward.get(ref.rsplit("/", 1)[-1], 0) + 1
+    forward = {}
+    r = metadata._oa("/works", {"filter": "cites:" + "|".join(seed_ids), "per-page": 100,
+                                "sort": "publication_date:desc", "select": "id,referenced_works"})
+    if r.status_code == 200:
+        wanted = {f"https://openalex.org/{s}" for s in seed_ids}
+        for w in r.json().get("results") or []:
+            n = len(wanted & set(w.get("referenced_works") or []))
+            if n >= 2:
+                forward[w["id"].rsplit("/", 1)[-1]] = n
+    co = {k: n for k, n in backward.items() if n >= 2 and k not in seed_ids}
+    found = sorted(co, key=lambda k: -co[k])[:40] + sorted(forward, key=lambda k: -forward[k])[:30]
+    out = []
+    for w in _works(found):
+        wid = w["id"].rsplit("/", 1)[-1]
+        item = _from_openalex(w, "citation snowball")
+        if year_from and item["year"] and int(item["year"]) < int(year_from) and wid not in co:
+            continue
+        item["co_cited"], item["cites_seeds"] = co.get(wid, 0), forward.get(wid, 0)
+        out.append(item)
+    return out
+
+
+def _score(i):
+    """Relevance first, then field-normalized impact, co-citation by the seeds and recency."""
+    year = int(i["year"]) if str(i["year"]).isdigit() else None
+    age = max(1, date.today().year - year + 1) if year else 10
+    if i["percentile"] is not None:
+        impact = i["percentile"]
+    else:
+        impact = min(1.0, math.log1p((i["citations"] or 0) / age) / math.log1p(100))
+    relevance = max(0.0, (i["relevance"] - 0.55) / 0.3)
+    links = min(1.0, (i.get("co_cited", 0) + i.get("cites_seeds", 0)) / 4)
+    recent = 1.0 if age <= 2 else 0.0
+    return 3 * relevance + impact + links + 0.5 * recent
+
+
+def _diverse(items, k, same=0.93):
+    """Best-scored items, skipping near-duplicates (e.g. conference and journal version) - a simple MMR."""
+    chosen = []
+    for i in sorted(items, key=lambda x: -x["_score"]):
+        if all(float(i["_vec"] @ c["_vec"]) < same for c in chosen):
+            chosen.append(i)
+        if len(chosen) == k:
+            break
+    return chosen
+
+
+def _pick(question, shortlist):
+    from extractor import generate_text
+    lines = []
+    for n, i in enumerate(shortlist):
+        signals = [f"cited {i['citations']}" if i["citations"] is not None else "",
+                   f"top {max(0.1, 100 - 100 * i['percentile']):.1f}% in field/year" if i["percentile"] is not None else "",
+                   f"cited together by {i['co_cited']} of the most relevant papers" if i.get("co_cited") else "",
+                   f"cites {i['cites_seeds']} of the most relevant papers" if i.get("cites_seeds") else ""]
+        lines.append(f"[{n}] {i['title']} ({i['year']}, {i['venue'] or 'n/a'}; {'; '.join(filter(None, signals))})\n"
+                     f"    {i['abstract'][:350]}")
+    prompt = ("A researcher asks the question below. From the candidate papers, pick the 5-10 papers they should "
+              "read first: the works that define or answer the question - foundational methods, the current best "
+              "approaches, the benchmarks or datasets used, a good survey, and the most important recent advances. "
+              "Prefer papers that are directly about the question; skip papers that only share words with it. "
+              "For each pick give its number, its role, and why it matters for this question (max 25 words).\n\n"
+              f"Question: {question}\n\nCandidates:\n" + "\n".join(lines))
+    picks = json.loads(generate_text(prompt, json_schema=PICK_SCHEMA, timeout_ms=120_000, task="answer"))["picks"]
+    return [p for p in picks if 0 <= p["n"] < len(shortlist)]
+
+
+def key_papers(question: str, year_from=None, on_status=lambda text: None) -> dict:
+    """The few most important papers for a question; returns {results, queries, errors, notes, stats}."""
+    question = question.strip()
+    notes = []
+    on_status("Writing search queries (1 LLM request)...")
+    try:
+        queries = _queries(question)
+    except Exception as e:
+        queries, notes = [], [f"Search queries not expanded ({type(e).__name__}); searched the question only"]
+    queries = list(dict.fromkeys([question] + queries))
+    results, errors = [], {}
+    for n, q in enumerate(queries):
+        on_status(f"Searching ({n + 1}/{len(queries)}): {q}")
+        # Semantic Scholar only for the first query (its shared limit), arXiv with a pause between requests
+        found, errs = _search_sources(q, year_from, list(SOURCES) if n == 0 else
+                                      ["OpenAlex", "arXiv", "Crossref (recent)"])
+        results += found
+        for k, v in errs.items():
+            errors.setdefault(k, v)
+        time.sleep(1)
+    items = _merge(results)
+    on_status(f"Ranking {len(items)} papers by meaning...")
+    items = _rank(items, question, prefilter=POOL)
+    seeds = sorted(items, key=lambda i: -i["relevance"])[:SEEDS]
+    on_status("Following citations of the most relevant papers...")
+    try:
+        extra = _snowball(seeds, year_from)
+        known = {k for i in items for k in _keys(i)}
+        extra = [e for e in extra if not any(k in known for k in _keys(e))]
+        items += _rank(extra, question)
+        _complete_from_openalex(items)
+    except requests.RequestException as e:
+        notes.append(f"Citation snowball skipped ({type(e).__name__})")
+    if "OpenAlex" in errors:
+        notes.append("OpenAlex was not reachable (its shared daily budget is often used up; set OPENALEX_API_KEY in "
+                     ".env): no citation snowball and no field/year ranks, so the choice is less reliable")
+    for i in items:
+        i["_score"] = _score(i)
+    candidates = [i for i in items if i["relevance"] >= RELEVANT or
+                  (i.get("co_cited", 0) >= 3 and i["relevance"] >= RELEVANT - 0.05)]  # foundations may be phrased differently
+    shortlist = _diverse(candidates, SHORTLIST)
+    on_status(f"Choosing the key papers among {len(shortlist)} candidates (1 LLM request)...")
+    try:
+        picks = _pick(question, shortlist)
+        chosen = []
+        for p in picks:
+            item = shortlist[p["n"]]
+            if item not in chosen:
+                item["role"], item["why"] = p["role"], p["why"]
+                chosen.append(item)
+    except Exception as e:
+        notes.append(f"LLM choice not available ({type(e).__name__}); showing the best-scored papers")
+        chosen = shortlist[:8]
+    _flag(chosen)
+    for i in chosen:
+        i["score"] = round(i["_score"], 2)
+    stats = {"found": len(items), "candidates": len(candidates), "shortlist": len(shortlist),
+             "snowball": sum(1 for i in items if "citation snowball" in i["sources"])}
+    return {"results": [_public(i) for i in chosen], "queries": queries, "errors": errors, "notes": notes,
+            "stats": stats}
 
 
 # ---------- Download ----------

@@ -5,6 +5,7 @@ Each project is a folder of PDFs (sub-folders are fine); choose or create projec
 """
 import json
 import os
+import queue
 import socket
 import sys
 import threading
@@ -311,6 +312,35 @@ def discover_papers(q: PaperSearch):
 
 
 class PaperItems(BaseModel):
+@app.post("/api/discover/key")
+def discover_key(q: PaperSearch):
+    """The 5-10 key papers for a question (query expansion, citation snowball, LLM choice; about 2 LLM requests),
+    streamed as one JSON event per line: status ... then done (or error)."""
+    if not q.task.strip():
+        raise HTTPException(400, "Describe the task first")
+    events = queue.Queue()
+
+    def work():
+        try:
+            result = discover.key_papers(q.task, q.year_from,
+                                         on_status=lambda text: events.put({"type": "status", "text": text}))
+            events.put({"type": "done", **result})
+        except Exception as e:
+            traceback.print_exc()
+            events.put({"type": "error", "text": str(e)[:300]})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def stream():
+        while True:
+            event = events.get()
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+            if event["type"] != "status":
+                return
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
     items: list[dict]
     process: bool = True
 
