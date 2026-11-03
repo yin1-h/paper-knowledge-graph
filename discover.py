@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 import pymupdf
+import numpy as np
 import requests
 
 import embed
@@ -300,17 +301,20 @@ def _text(i):
     return f"{i['title']}. {i['abstract'][:400]}"  # title + start of the abstract (short: fast on the CPU)
 
 
-def _rank(items, question, prefilter=0):
+def _rank(items, question, prefilter=0, also=()):
     """Similarity of every item to the question (BGE). With prefilter, titles alone are compared first and only
-    the best `prefilter` items are compared with title + abstract (embedding hundreds of abstracts is slow)."""
+    the best `prefilter` items are compared with title + abstract (embedding hundreds of abstracts is slow).
+    also: more specific readings of the question; an item counts as relevant if it matches any of them."""
     if not items:
         return items
     qv = embed.encode_query(question)
+    readings = [qv] + [embed.encode_query(a) for a in also]
+    best = lambda vecs: np.max(np.stack([vecs @ v for v in readings]), axis=0)
     if prefilter and len(items) > prefilter:
-        sims = embed.encode([i["title"] for i in items]) @ qv
+        sims = best(embed.encode([i["title"] for i in items]))
         items = [i for _, i in sorted(zip(sims.tolist(), items), key=lambda x: -x[0])[:prefilter]]
     vecs = embed.encode([_text(i) for i in items])
-    for i, v, s in zip(items, vecs, (vecs @ qv).tolist()):
+    for i, v, s in zip(items, vecs, best(vecs).tolist()):
         i["relevance"], i["_vec"] = round(float(s), 3), v
     return items
 
@@ -360,7 +364,9 @@ def _flag(items):
 #     works that cite several of them (recent advances)
 #  5. one score from relevance, field-normalized impact, co-citation and recency; near-duplicates removed (MMR)
 #  6. the LLM picks the key papers from the best candidates and says what role each plays
-# About 2 LLM requests (KEY_MODEL task "answer") and 1-2 minutes.
+# Between 3 and 4, a second round: from the best papers found so far, the LLM states what a vague question
+# concretely refers to in the field's terms and searches more specific queries; ranking then also uses that reading.
+# About 3 LLM requests (ANSWER_MODEL) and 1-2 minutes.
 
 SEEDS = 10          # most relevant papers the citation snowball starts from
 POOL = 120          # candidates compared with title + abstract
@@ -483,24 +489,54 @@ def _diverse(items, k, same=0.93):
     return chosen
 
 
-def _pick(question, shortlist):
+REFINE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["readings", "queries"],
+                 "properties": {"readings": {"type": "array", "items": {"type": "string"}},
+                                "queries": {"type": "array", "items": {"type": "string"}}}}
+
+
+def _refine(question, top, done):
+    """Round 2: from the best papers of the first search, the LLM states what the question concretely refers to in
+    the field's own terms (a vague 'CO2-adsorption polymer' -> amine-functionalized sorbents such as PEI) and writes
+    more specific queries for what the first search missed. A vague question gets 2-3 readings, all searched, so
+    the result does not depend on one guess. Returns (readings, new queries)."""
+    from extractor import generate_text
+    found = "\n".join(f"- {i['title']} ({i['year']})" for i in top)
+    prompt = ("A researcher asked the question below; a first literature search found the papers listed. The question "
+              "may use vague or informal wording. Give the 1-3 most likely concrete readings of the question, one "
+              "sentence each, in the terms the field uses. Use your knowledge of the field, not only the papers "
+              "found: when a term is vague (e.g. 'CO2-adsorption polymer'), name the specific materials or systems it "
+              "usually means (e.g. amine-functionalized sorbents such as polyethyleneimine), one reading per "
+              "concrete system; give more than one reading only if the wording is really ambiguous. Then write 4-6 "
+              "short, more "
+              "specific literature-search queries (2-5 words, one aspect each; databases need ALL words of a query) "
+              "for important work the first search probably missed, covering every reading. Do not repeat these "
+              "queries: " + "; ".join(done) + f"\n\nQuestion: {question}\n\nFound so far:\n{found}")
+    out = json.loads(generate_text(prompt, json_schema=REFINE_SCHEMA, timeout_ms=60_000, task="answer"))
+    queries = [q.strip() for q in out["queries"] if q.strip() and q.strip().lower() not in {d.lower() for d in done}]
+    return [r.strip() for r in out["readings"] if r.strip()][:3], queries[:6]
+
+
+def _pick(question, shortlist, readings=()):
     from extractor import generate_text
     lines = []
     for n, i in enumerate(shortlist):
         signals = [f"cited {i['citations']}" if i["citations"] is not None else "",
                    f"top {max(0.1, 100 - 100 * i['percentile']):.1f}% in field/year" if i["percentile"] is not None else "",
                    f"cited together by {i['co_cited']} of the most relevant papers" if i.get("co_cited") else "",
-                   f"cites {i['cites_seeds']} of the most relevant papers" if i.get("cites_seeds") else ""]
+                   f"cites {i['cites_seeds']} of the most relevant papers" if i.get("cites_seeds") else "",
+                   f"about {i['_names']}, named in the question" if i.get("_names") else ""]
         lines.append(f"[{n}] {i['title']} ({i['year']}, {i['venue'] or 'n/a'}; {'; '.join(filter(None, signals))})\n"
                      f"    {i['abstract'][:350]}")
-    prompt = ("A researcher asks the question below. From the candidate papers, pick the 5-10 papers they should "
+    prompt = ("A researcher asks the question below. From the candidate papers, pick the 6-10 papers they should "
               "read first: the works that define or answer the question - foundational methods, the current best "
               "approaches, the benchmarks or datasets used, a good survey, and the most important recent advances. "
               "Prefer papers that are directly about the question; skip papers that only share words with it. "
               "Cover every aspect of the question: if it names a tool or method, include its main papers; include the "
               "work on the system studied; do not pick generally famous papers that are only loosely related. "
               "For each pick give its number, its role, and why it matters for this question (max 25 words).\n\n"
-              f"Question: {question}\n\nCandidates:\n" + "\n".join(lines))
+              f"Question: {question}\n"
+              + "".join(f"Possible concrete reading: {r}\n" for r in readings)
+              + "\nCandidates:\n" + "\n".join(lines))
     picks = json.loads(generate_text(prompt, json_schema=PICK_SCHEMA, timeout_ms=120_000, task="answer"))["picks"]
     return [p for p in picks if 0 <= p["n"] < len(shortlist)]
 
@@ -516,25 +552,41 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None) -> di
         queries, notes = [], [f"Search queries not expanded ({type(e).__name__}); searched the question only"]
     queries = list(dict.fromkeys([question] + _named(question) + queries))[:8]
     results, errors = [], {}
-    for n, q in enumerate(queries):
-        on_status(f"Searching ({n + 1}/{len(queries)}): {q}")
-        # Semantic Scholar only for the first query (its shared limit), arXiv with a pause between requests
-        found, errs = _search_sources(q, year_from, list(SOURCES) if n == 0 else
-                                      ["OpenAlex", "arXiv", "Crossref (recent)"])
-        results += found
-        for k, v in errs.items():
-            errors.setdefault(k, v)
-        time.sleep(1)
-    items = _merge(results)
-    on_status(f"Ranking {len(items)} papers by meaning...")
-    items = _rank(items, question, prefilter=POOL)
+
+    def run(batch, first):
+        for n, q in enumerate(batch):
+            on_status(f"Searching ({n + 1}/{len(batch)}{'' if first else ', more specific'}): {q}")
+            # Semantic Scholar only for the very first query (its shared limit); arXiv needs a pause between requests
+            found, errs = _search_sources(q, year_from, list(SOURCES) if first and n == 0 else
+                                          ["OpenAlex", "arXiv", "Crossref (recent)"])
+            results.extend(found)
+            for k, v in errs.items():
+                errors.setdefault(k, v)
+            time.sleep(1)
+
+    run(queries, True)
+    on_status("Ranking by meaning...")
+    items = _rank(_merge(results), question, prefilter=POOL)
+    # Round 2: make a vague question specific with the field's own terms, then search what round 1 missed
+    readings = []
+    on_status("Making the question more specific (1 LLM request)...")
+    try:
+        top = sorted(items, key=lambda i: -i["relevance"])[:15]
+        readings, more = _refine(question, top, queries)
+        if more:
+            run(more, False)
+            queries += more
+            on_status("Ranking by meaning...")
+            items = _rank(_merge(results), question, prefilter=POOL, also=readings)
+    except Exception as e:
+        notes.append(f"No second, more specific search ({type(e).__name__})")
     seeds = sorted(items, key=lambda i: -i["relevance"])[:SEEDS]
     on_status("Following citations of the most relevant papers...")
     try:
         extra = _snowball(seeds, year_from)
         known = {k for i in items for k in _keys(i)}
         extra = [e for e in extra if not any(k in known for k in _keys(e))]
-        items += _rank(extra, question)
+        items += _rank(extra, question, also=readings)
         _complete_from_openalex(items)
     except requests.RequestException as e:
         notes.append(f"Citation snowball skipped ({type(e).__name__})")
@@ -546,9 +598,19 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None) -> di
     candidates = [i for i in items if i["relevance"] >= RELEVANT or
                   (i.get("co_cited", 0) >= 3 and i["relevance"] >= RELEVANT - 0.05)]  # foundations may be phrased differently
     shortlist = _diverse(candidates, SHORTLIST)
+    # The main papers of a tool / method named in the question always reach the LLM (they may score lower against
+    # the whole question than papers on the other aspects)
+    for name in _named(question):
+        own = sorted([i for i in items if name.lower() in f"{i['title']} {i['abstract']}".lower()],
+                     key=lambda i: -i["_score"])[:3]
+        for i in own:
+            i["_names"] = name
+            if i not in shortlist:
+                shortlist.insert(0, i)
+    shortlist = shortlist[:SHORTLIST + 3]
     on_status(f"Choosing the key papers among {len(shortlist)} candidates (1 LLM request)...")
     try:
-        picks = _pick(question, shortlist)
+        picks = _pick(question, shortlist, readings)
         chosen = []
         for p in picks:
             item = shortlist[p["n"]]
@@ -563,7 +625,8 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None) -> di
         i["score"] = round(i["_score"], 2)
     stats = {"found": len(items), "candidates": len(candidates), "shortlist": len(shortlist),
              "snowball": sum(1 for i in items if "citation snowball" in i["sources"])}
-    return {"results": [_public(i) for i in chosen], "queries": queries, "errors": errors, "notes": notes,
+    return {"results": [_public(i) for i in chosen], "queries": queries, "readings": readings,
+            "errors": errors, "notes": notes,
             "stats": stats}
 
 

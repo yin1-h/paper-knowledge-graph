@@ -322,7 +322,7 @@ Tick files or folders to process only those, or to move them into a new project.
       <input id="taskInput" type="text" placeholder="Describe a research task in English">
       <input id="yearFrom" type="number" min="1900" max="2100" placeholder="from year">
       <button id="taskBtn" class="primary" title="All papers that match, most relevant first (no LLM, about 20 s)">Search</button>
-      <button id="keyBtn" title="The 5-10 papers to read first, with their role: query expansion, citation snowball and an LLM choice (about 2 LLM requests, 1-2 minutes)">★ Key papers</button>
+      <button id="keyBtn" title="The 5-10 papers to read first, with their role: query expansion, a second more specific search, citation snowball and an LLM choice (about 3 LLM requests, 1-2 minutes)">★ Key papers</button>
     </div>
     <div class="scroll" id="paperResults"></div>
   </div>
@@ -1082,6 +1082,9 @@ function renderPapers() {
       <div style="color:var(--muted);font-size:12px">${st.mode === "key"
         ? `${st.results.length} key papers, chosen from ${st.stats.found} found (${st.stats.snowball} via citations of the most relevant ones) · searched: ${st.queries.map(q => "“" + esc(q) + "”").join(", ")}`
         : `${st.results.length} papers, most relevant first`} · ${missing} important without a free PDF</div>
+      ${st.mode === "key" && (st.readings || []).length ? `<div style="font-size:12px;margin-top:4px"><b>Read as</b>
+        <span style="color:var(--muted)">(click the one you mean to search with it):</span>
+        ${st.readings.map(r => `<div><a href="#" data-reading="${esc(r)}">${esc(r)}</a></div>`).join("")}</div>` : ""}
       ${(st.notes || []).map(t => `<div class="notice">${esc(t)}</div>`).join("")}
       ${st.results.map((p, i) => `<div class="cand ${st.selected.has(i) ? "sel" : ""}">
         <div class="head"><input type="checkbox" data-i="${i}" ${st.selected.has(i) ? "checked" : ""} ${p.in_project ? "disabled" : ""}>
@@ -1096,6 +1099,11 @@ function renderPapers() {
       renderPapers();
     });
     document.getElementById("dlBtn").onclick = downloadSelected;
+    paperResults.querySelectorAll("[data-reading]").forEach(a => a.onclick = ev => {
+      ev.preventDefault();
+      taskInput.value = a.dataset.reading;
+      keyPapers();
+    });
     document.getElementById("markBtn").onclick = async () => {
       const items = [...st.selected].map(i => st.results[i]);
       st.manual = await (await jsonPost("/api/manual", { items })).json();
@@ -1173,7 +1181,7 @@ async function keyPapers() {
     if (!done) throw new Error("The search stopped without a result");
     await loadManual();
     Object.assign(paperState, { mode: "key", results: done.results, errors: done.errors, notes: done.notes,
-                                queries: done.queries, stats: done.stats, selected: new Set(), message: "" });
+                                queries: done.queries, readings: done.readings, stats: done.stats, selected: new Set(), message: "" });
     renderPapers();
   } catch (e) {
     paperResults.innerHTML = `<div class="notice">Key papers failed: ${esc(errText(e))}</div>`;
