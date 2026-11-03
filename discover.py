@@ -162,10 +162,10 @@ def search_arxiv(task, year_from=None):
     return out
 
 
-def search_crossref_recent(task, year_from=None):
-    since = date.today() - timedelta(days=RECENT_DAYS)
+def search_crossref_recent(task, year_from=None, recent=True):
+    since = date.today() - timedelta(days=RECENT_DAYS) if recent else         date(int(year_from), 1, 1) if year_from else date(1900, 1, 1)
     r = requests.get("https://api.crossref.org/works", headers=HEADERS, timeout=TIMEOUT, params={
-        "query.bibliographic": task, "rows": 20, "sort": "relevance",
+        "query.bibliographic": task, "rows": 20 if recent else LIMIT, "sort": "relevance",
         "filter": f"from-pub-date:{since.isoformat()},type:journal-article",
         "select": "DOI,title,container-title,published,is-referenced-by-count,abstract,author,URL,link"})
     r.raise_for_status()
@@ -179,12 +179,18 @@ def search_crossref_recent(task, year_from=None):
                          venue=(w.get("container-title") or [""])[0], authors=_authors(names), doi=w.get("DOI"),
                          abstract=re.sub(r"<[^>]+>", " ", w.get("abstract") or "").strip(),
                          citations=w.get("is-referenced-by-count"), publisher_pdfs=pdfs, url=w.get("URL"),
-                         sources=["Crossref (recent)"]))
+                         sources=["Crossref (recent)" if recent else "Crossref"]))
     return out
+
+
+def search_crossref_all(task, year_from=None):
+    """All years; used only when OpenAlex cannot be asked (no titles from the main database otherwise)."""
+    return search_crossref_recent(task, year_from, recent=False)
 
 
 SOURCES = {"Semantic Scholar": search_semantic_scholar, "OpenAlex": search_openalex, "arXiv": search_arxiv,
            "Crossref (recent)": search_crossref_recent}
+FALLBACK = {"Crossref": search_crossref_all}  # asked when OpenAlex fails
 
 
 # ---------- Merging, ranking, flags ----------
@@ -272,7 +278,8 @@ def _in_project():
 
 
 def _search_sources(task, year_from, sources=SOURCES):
-    """All sources at the same time: (results, {source: error})."""
+    """All sources at the same time: (results, {source: error}). If OpenAlex fails, Crossref is searched over
+    all years instead (otherwise only arXiv and the last months of journals would be left)."""
     results, errors = [], {}
     with ThreadPoolExecutor(len(sources)) as pool:
         futures = {name: pool.submit(SOURCES[name], task, year_from) for name in sources}
@@ -281,6 +288,11 @@ def _search_sources(task, year_from, sources=SOURCES):
                 results += f.result()
             except Exception as e:
                 errors[name] = f"{type(e).__name__}: {str(e)[:120]}"
+    if "OpenAlex" in errors:
+        try:
+            results += FALLBACK["Crossref"](task, year_from)
+        except Exception as e:
+            errors["Crossref"] = f"{type(e).__name__}: {str(e)[:120]}"
     return results, errors
 
 
