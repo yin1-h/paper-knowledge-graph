@@ -150,7 +150,13 @@ def run(args):
 def same_paper(a, b):
     import metadata
     ca, cb = metadata._compact(a), metadata._compact(b)
-    return ca == cb or SequenceMatcher(None, metadata.norm_title(a), metadata.norm_title(b)).ratio() >= SAME_TITLE
+    # A few LitSearch titles carry extra text from the PDF ("... under a Creative Commons ... license
+    # Computational Linguistics", "The 7th Workshop on ..., pages 163-173, <title>"): a long title at the start or
+    # end of the other counts (not anywhere inside: "Batch Reinforcement Learning" is not "Multi-Batch Reinforcement ...")
+    short, long_ = sorted((ca, cb), key=len)
+    inside = len(short) >= 30 and (long_.startswith(short) or long_.endswith(short))
+    return ca == cb or inside or \
+        SequenceMatcher(None, metadata.norm_title(a), metadata.norm_title(b)).ratio() >= SAME_TITLE
 
 
 def recall(gold, titles, k=None):
