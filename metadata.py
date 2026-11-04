@@ -95,7 +95,9 @@ def _oa(path, params=None):
     params = dict(params or {})
     if os.environ.get("OPENALEX_API_KEY"):
         params["api_key"] = os.environ["OPENALEX_API_KEY"]
-    return requests.get(f"{OPENALEX}{path}", params=params, timeout=TIMEOUT)
+    # No brotli: OpenAlex then answers with br, which urllib3 2.6 cannot decode with brotli 1.2 (every request failed)
+    return requests.get(f"{OPENALEX}{path}", params=params, timeout=TIMEOUT,
+                        headers={"Accept-Encoding": "gzip, deflate"})
 
 
 def _percentile(w) -> dict:

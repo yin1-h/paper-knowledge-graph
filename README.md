@@ -312,6 +312,23 @@ ontologies yet. `ONTOLOGY_LINKING=off` in `.env` switches the lookups off.
 
 **Tables inside `knowledge_base.db`** (see the top of `kb.py`): `files` (state of every PDF), `papers`, `nodes`,
 `edges`, `mentions` (verbatim sentences + position in the PDF), `passages` (paragraphs, FTS5 full-text index),
+## Benchmarks
+
+`benchmarks/litsearch_eval.py` measures paper finding on [LitSearch](https://huggingface.co/datasets/princeton-nlp/LitSearch)
+(597 literature-search questions on ACL / ICLR papers, each with the paper(s) that answer it). The program searches
+the open web as it does for you; a gold paper counts as found when a result has the same title, and only recall is
+measured (LitSearch does not list the other relevant papers). For Key papers it also reports where a gold paper was
+lost: never found (search), found but not shortlisted (ranking), or shortlisted but not chosen (LLM).
+
+```
+python benchmarks/litsearch_eval.py prepare                  # questions + gold titles, once (~2 min)
+python benchmarks/litsearch_eval.py run --mode search --n 30  # Search button, no LLM
+python benchmarks/litsearch_eval.py run --mode key --n 10     # Key papers, about 3 LLM requests per question
+```
+
+Answers are stored in `benchmarks/runs/`, so an interrupted run continues where it stopped; data and runs are
+not committed.
+
 `vectors`, `links` (graph ↔ paragraph pointers), `aliases` (merged synonyms), `communities`, `batches`,
 `ontology_lookup` / `ontology_terms` (cached ontology matches and terms), `manual_downloads` (papers to
 download by hand).

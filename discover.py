@@ -541,8 +541,9 @@ def _pick(question, shortlist, readings=()):
     return [p for p in picks if 0 <= p["n"] < len(shortlist)]
 
 
-def key_papers(question: str, year_from=None, on_status=lambda text: None) -> dict:
-    """The few most important papers for a question; returns {results, queries, errors, notes, stats}."""
+def key_papers(question: str, year_from=None, on_status=lambda text: None, trace=None) -> dict:
+    """The few most important papers for a question; returns {results, queries, errors, notes, stats}.
+    trace: a dict that receives the titles of all papers found and of the shortlist (for benchmarks)."""
     question = question.strip()
     notes = []
     on_status("Writing search queries (1 LLM request)...")
@@ -623,6 +624,9 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None) -> di
     _flag(chosen)
     for i in chosen:
         i["score"] = round(i["_score"], 2)
+    if trace is not None:
+        trace["found"] = [i["title"] for i in sorted(items, key=lambda i: -i["relevance"])]
+        trace["shortlist"] = [i["title"] for i in shortlist]
     stats = {"found": len(items), "candidates": len(candidates), "shortlist": len(shortlist),
              "snowball": sum(1 for i in items if "citation snowball" in i["sources"])}
     return {"results": [_public(i) for i in chosen], "queries": queries, "readings": readings,

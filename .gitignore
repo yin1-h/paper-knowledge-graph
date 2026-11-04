@@ -15,3 +15,7 @@ models/
 build/
 PaperKG.exe
 __pycache__/
+
+# benchmark data and runs (downloaded / regenerated)
+benchmarks/data/
+benchmarks/runs/
