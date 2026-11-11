@@ -35,8 +35,9 @@ def norm_title(title: str) -> str:
 
 def _compact(text: str) -> str:
     """Remove all spaces and punctuation, so "model-\\nling" matches "modelling" (NFKC turns the "ﬂ" ligature
-    into "fl")."""
-    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", text or "").lower())
+    into "fl"). Markup in database titles ("CO<sub>2</sub>" from Crossref) is dropped first."""
+    text = re.sub(r"<[^>]+>", "", text or "")
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKC", text).lower())
 
 
 # ---------- 1. Reading the PDF ----------
@@ -161,6 +162,7 @@ def _from_openalex(work, how) -> dict:
         "citations": {"citation_count": work.get("cited_by_count"), "influential_citation_count": None,
                       "source": "OpenAlex", "url": work.get("id")},
         "references": _openalex_references(work.get("referenced_works") or []),
+        "work_type": work.get("type") or "", "source_type": (loc.get("source") or {}).get("type") or "",
         "meta_source": f"OpenAlex ({how})",
     }
 
@@ -227,7 +229,63 @@ def _from_s2(p, how) -> dict:
     }
 
 
-# ---------- 4. Entry point ----------
+# ---------- 4. FaBiO type and version of the PDF ----------
+
+PREPRINT_VENUES = re.compile(r"arxiv|chemrxiv|biorxiv|medrxiv|ssrn|research square|preprints\.org|techrxiv|osf", re.I)
+CONFERENCE_VENUES = re.compile(r"conference|proceedings|symposium|workshop|neurips|neural information processing|"
+                               r"icml|iclr|acl|emnlp|naacl|aaai|ijcai|cvpr|"
+                               r"iccv|eccv|kdd|aistats|uai", re.I)
+FABIO = {"preprint": "Preprint", "review": "ReviewArticle", "conference-paper": "ConferencePaper", "book-chapter": "BookChapter", "book": "Book",
+         "dissertation": "Thesis", "dataset": "Dataset", "report": "TechnicalReport", "standard": "Specification",
+         "editorial": "Editorial", "letter": "Letter", "erratum": "Erratum"}
+
+
+def work_type(doi: str):
+    """(OpenAlex work type, source type) of a DOI, for papers stored before these were kept; ("", "") if unknown."""
+    try:
+        r = _oa(f"/works/doi:{doi}", {"select": "type,primary_location"})
+    except requests.RequestException:
+        return None
+    if r.status_code != 200:
+        return ("", "") if r.status_code == 404 else None
+    w = r.json()
+    return w.get("type") or "", ((w.get("primary_location") or {}).get("source") or {}).get("type") or ""
+
+
+def fabio_type(meta: dict) -> str:
+    """FaBiO class of the paper (local name in http://purl.org/spar/fabio/)."""
+    venue, doi = meta.get("venue") or "", (meta.get("doi") or "").lower()
+    if meta.get("work_type") == "preprint" or "10.48550/arxiv" in doi or PREPRINT_VENUES.search(venue) or             (meta.get("arxiv_id") and not venue):
+        return "Preprint"
+    if meta.get("work_type") in FABIO:
+        return FABIO[meta["work_type"]]
+    if "review" in [r.get("role") for r in (meta.get("roles") or [])[:1]]:
+        return "ReviewArticle"
+    if meta.get("source_type") == "conference" or CONFERENCE_VENUES.search(venue):
+        return "ConferencePaper"
+    if meta.get("source_type") == "journal" or venue:
+        return "JournalArticle"
+    return "Article"
+
+
+def version_of(front: str, meta: dict) -> dict:
+    """Which version of the paper this PDF is (FRBR expression), from its first pages: an arXiv version, a
+    preprint, an accepted manuscript, or the journal version. {label, identifier}."""
+    m = re.search(r"arXiv:\s?(\d{4}\.\d{4,5})(v\d+)", front)
+    if m:
+        return {"label": f"arXiv preprint {m.group(2)}", "identifier": f"arXiv:{m.group(1)}{m.group(2)}"}
+    if re.search(r"accepted manuscript|author accepted|this article is protected by copyright", front, re.I):
+        return {"label": "Accepted manuscript", "identifier": meta.get("doi") or ""}
+    for name in ("ChemRxiv", "bioRxiv", "medRxiv", "Research Square", "SSRN"):
+        if name.lower() in front.lower()[:3000]:
+            return {"label": f"{name} preprint", "identifier": meta.get("doi") or ""}
+    if fabio_type(meta) == "Preprint":
+        return {"label": "Preprint", "identifier": meta.get("arxiv_id") or meta.get("doi") or ""}
+    return {"label": "Journal version" if meta.get("venue") or meta.get("doi") else "PDF",
+            "identifier": meta.get("doi") or ""}
+
+
+# ---------- 5. Entry point ----------
 
 def lookup(path) -> dict:
     """Paper metadata. found=False means no database had it (only the title guessed from the PDF)."""

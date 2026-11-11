@@ -1,4 +1,5 @@
 litellm            # one interface to every LLM provider (Gemini, Claude, OpenAI, Ollama, ...)
+opentelemetry-exporter-otlp-proto-http   # optional: token and cost monitoring in Langfuse (LANGFUSE_* in .env)
 google-genai>=2.33.0   # only for the Gemini Batch API
 fastapi
 uvicorn

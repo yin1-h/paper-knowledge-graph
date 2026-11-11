@@ -31,7 +31,7 @@ import kb
 TYPE_TEXT = {  # type descriptions given to the embedding model and the LLM
     "method": "method or model", "task": "research task", "dataset": "dataset", "metric": "evaluation metric",
     "result": "experimental result", "material": "material or chemical system", "condition": "experimental condition",
-    "concept": "scientific concept", "keyword": "keyword",
+    "concept": "scientific concept", "theory": "theory, mechanism or physical model", "keyword": "keyword",
 }
 CANDIDATE_THRESHOLD = 0.75  # only proposes candidates (calibrated for BGE); the LLM decides
 SURE_THRESHOLD = 0.92       # LLM groups whose pairs are all above this (or acronyms) merge without a second check

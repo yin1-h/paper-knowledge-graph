@@ -1,0 +1,669 @@
+"""Literature layer: the approaches of a project, what each paper offers each approach, and which sections of a
+paper serve which approach and role. This layer reads no content beyond abstracts and introductions.
+
+Approach: an ALGORITHM family that produces what the project's goal asks for (e.g. for proposing candidate
+reactions that a transition-state search confirms: reactive MD with event detection, enumeration of bond changes on
+the molecular graph, reaction templates / rule families, structure-activity ranking of reaction sites, LLM
+proposals). The goal is the project's research question (question.py, stored in the questions table); without
+one, the problem the papers share. Papers that contribute knowledge (mechanisms, barriers, measured kinetics) are
+not approaches of their own: they serve approaches as theory, benchmark or problem. The project's goal is an
+algorithm pool that covers ALL approaches, so no approach is left out. A paper may serve several
+approaches, and for each one it plays one or more roles (extractor.PAPER_ROLES): method = a usable method or
+algorithm for it, benchmark = a usable dataset, benchmark or test protocol, theory = the mechanism or model it rests
+on, problem = observations and measurements of the problem it addresses, review = an overview. That gives the
+approach x role table (matrix()): which papers offer usable methods, datasets, theory ... for each approach.
+
+structure.py splits a paper into sections (DEO / DoCO rhetorical roles). Per section this module stores:
+
+  1. skip      References, acknowledgements, author information, funding, front matter ... (by the rhetorical
+               role or the title, no LLM)
+  2. rhetoric  roles from the rhetorical role (Methods -> method, Introduction -> problem, Abstract / Conclusion
+               -> every role); approaches from the LLM
+  3. llm       Results, Discussion, Appendix and sections without a known role: roles and approaches from the LLM
+  4. unneeded  sections whose TITLE clearly shows content that no approach needs (proofs, derivations of known
+               results, instrument lists, raw data tables, long surveys of other work); the LLM decides, and when
+               unsure keeps the section
+All from one LLM request per group of up to GROUP_SIZE papers: titles, abstracts, full introductions, outlines
+(section names only) and the citation statements between them (about 1.5 pages per paper).
+
+The concept extraction reads every section that is not skip or unneeded (pipeline.paper_text, when the model gets
+text: Claude, OpenAI). New papers are labelled BEFORE their extraction (label_files, stored by file hash until the
+paper is in the knowledge base, then adopt()); papers labelled before are labelled again on start (label_all).
+Afterwards concept_labels() puts every entity into the approaches of the sections it is mentioned in, so the
+methods of each approach form its part of the algorithm pool.
+
+Approaches are added, not replaced: a later group sees the list and adds one only when none fits.
+Stored per paper in the segments table: {"version", "complete", "roles", "approaches": {name: [roles]}, "units":
+{section n: {"section", "paras": [first, last paragraph n], "roles", "approaches", "how"}}}; the approaches in
+segment_approaches.
+"""
+import json
+import re
+from collections import Counter
+
+import kb
+import structure
+from extractor import PAPER_ROLES
+
+VERSION = 5            # 5: approaches are algorithm families for the project's goal (its research question);
+                       # 4: approaches (with roles per approach) and unneeded sections; 3 had topics
+GROUP_SIZE = 15        # papers per LLM request
+INTRO_CHARS = 12000    # an introduction is sent in full up to this length (median about 4500 characters)
+MAX_APPROACHES = 15    # approaches of a project
+ROLE_LIST = list(PAPER_ROLES)
+
+SKIP = {"doco:Bibliography", "doco:FrontMatter", "doco:BackMatter", "deo:Acknowledgements",
+        "deo:AuthorContribution", "deo:ExternalResourceDescription", "deo:SupplementaryInformationDescription"}
+SKIP_TITLES = re.compile(r"acknowledg|funding|conflicts? of interest|competing interest|author (information|"
+                         r"contributions?)|corresponding author|orcid|abbreviations|notes? and references|"
+                         r"associated content|declaration of interests?|^(title|authors?|to be cited as|"
+                         r"link to (the )?vor|cite this( article)?|how to cite|article information)$", re.I)
+ALL = "all"            # summaries: usable by every role
+RHETORIC = {           # rhetorical role -> paper roles; None: the LLM decides
+    "doco:Abstract": [ALL], "deo:Conclusion": [ALL], "deo:Contribution": [ALL],
+    "deo:Introduction": ["problem"], "deo:Motivation": ["problem"], "deo:ProblemStatement": ["problem"],
+    "deo:FutureWork": ["problem"], "deo:RelatedWork": ["problem", "review"], "deo:Background": ["problem", "theory"],
+    "deo:Materials": ["method"], "deo:Methods": ["method"], "deo:Model": ["method", "theory"],
+    "deo:Evaluation": ["benchmark"], "deo:DatasetDescription": ["benchmark"],
+    "deo:Results": None, "deo:Discussion": None, "doco:Appendix": None,
+}
+LABEL_TITLES = re.compile(r"key ?words|graphical abstract|highlights|table of contents", re.I)
+KEEP_ALWAYS = {"doco:Abstract", "deo:Introduction", "deo:Conclusion"}   # never "unneeded": they frame the paper
+
+
+def init_table():
+    with kb._lock, kb._connect() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS segments (paper_id TEXT PRIMARY KEY, json TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS segment_approaches (name TEXT PRIMARY KEY, description TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS segments_pending (file_hash TEXT PRIMARY KEY, json TEXT)")
+        # the sentences an approach comes from: kind "defines" (a sentence that describes or names the algorithm)
+        # or "serves" (a sentence of a paper that shows how the paper serves the approach); paper_key is the paper
+        # id, or the file hash while the paper is not in the knowledge base yet; para = paragraph n, sent = 1-based
+        # sentence number in it (structure.py)
+        conn.execute("CREATE TABLE IF NOT EXISTS approach_evidence (approach TEXT, paper_key TEXT, kind TEXT, "
+                     "para INTEGER, sent INTEGER, text TEXT, PRIMARY KEY (approach, paper_key, kind, para, sent))")
+
+
+def get(pid):
+    init_table()
+    with kb._connect() as conn:
+        row = conn.execute("SELECT json FROM segments WHERE paper_id=?", (pid,)).fetchone()
+    seg = json.loads(row["json"]) if row else None
+    return seg if seg and seg.get("version") == VERSION else None
+
+
+def approaches():
+    init_table()
+    with kb._connect() as conn:
+        return [dict(r) for r in conn.execute("SELECT name, description FROM segment_approaches ORDER BY rowid")]
+
+
+def _store(pid, seg):
+    with kb._lock, kb._connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO segments VALUES (?,?)", (pid, json.dumps(seg, ensure_ascii=False)))
+    kb.changes["n"] += 1
+
+
+def pending(file_hash):
+    """The labels of a paper that is being processed (labelled before its extraction), or None."""
+    init_table()
+    with kb._connect() as conn:
+        row = conn.execute("SELECT json FROM segments_pending WHERE file_hash=?", (file_hash,)).fetchone()
+    seg = json.loads(row["json"]) if row else None
+    return seg if seg and seg.get("version") == VERSION else None
+
+
+def adopt(file_hash, pid):
+    """The paper is in the knowledge base now: its labels move from segments_pending to segments."""
+    seg = pending(file_hash)
+    if seg:
+        _store(pid, seg)
+        with kb._lock, kb._connect() as conn:
+            conn.execute("DELETE FROM segments_pending WHERE file_hash=?", (file_hash,))
+            conn.execute("DELETE FROM approach_evidence WHERE paper_key=?", (pid,))
+            conn.execute("UPDATE approach_evidence SET paper_key=? WHERE paper_key=?", (pid, file_hash))
+
+
+def _reset_outdated():
+    """Labels of an older VERSION are redone from scratch: their approaches (and the sentences behind them) were
+    defined by other rules, so they are not offered to the new labelling as existing approaches."""
+    with kb._connect() as conn:
+        versions = {json.loads(r[0]).get("version") for r in conn.execute("SELECT json FROM segments")} | \
+                   {json.loads(r[0]).get("version") for r in conn.execute("SELECT json FROM segments_pending")}
+    if versions and VERSION not in versions:
+        with kb._lock, kb._connect() as conn:
+            conn.execute("DELETE FROM segment_approaches")
+            conn.execute("DELETE FROM approach_evidence")
+
+
+# ---------- Steps 1 and 2: by rule ----------
+
+def by_rule(struct) -> dict:
+    """{section n: {"section", "paras", "roles", "approaches", "how"}} for every section with text; "how" is skip /
+    rhetoric / llm (the LLM still has to give it roles)."""
+    paras = {}
+    for p in struct.get("paragraphs", []):
+        paras.setdefault(p["section"], []).append((p["n"], len(p.get("text") or "")))
+    out = {}
+    for s in struct.get("sections", []):
+        ps = paras.get(s["n"])
+        if not ps or not sum(c for _, c in ps):
+            continue
+        whole = {"section": s["n"], "paras": [ps[0][0], ps[-1][0]], "approaches": []}
+        roles = s.get("roles") or []
+        if any(r in SKIP for r in roles) or SKIP_TITLES.search(s["title"]):
+            out[str(s["n"])] = {**whole, "roles": [], "how": "skip"}
+            continue
+        mapped = [RHETORIC.get(r) for r in roles if r in RHETORIC]
+        if mapped and all(m is not None for m in mapped):
+            out[str(s["n"])] = {**whole, "roles": list(dict.fromkeys(x for m in mapped for x in m)), "how": "rhetoric"}
+            continue
+        out[str(s["n"])] = {**whole, "roles": [], "how": "llm"}   # Results / Discussion / unknown: the LLM decides
+    return out
+
+
+# ---------- Step 3: one LLM request per group of related papers (titles, abstracts, introductions, outlines) ----------
+
+def _chars(struct, unit):
+    a, b = unit["paras"]
+    return sum(len(p.get("text") or "") for p in struct["paragraphs"]
+               if a <= p["n"] <= b and p["section"] == unit["section"])
+
+
+def _text_of(struct, role, limit):
+    secs = {s["n"] for s in struct["sections"] if role in (s.get("roles") or [])}
+    text = " ".join(p["text"] for p in struct["paragraphs"] if p["section"] in secs and p["kind"] == "paragraph")
+    return text[:limit]
+
+
+FRAMING = ("doco:Abstract", "deo:Introduction", "deo:RelatedWork", "deo:Background")   # where approaches are named
+
+
+def _numbered(struct, i, limit):
+    """The sentences of the abstract, introduction, related work and background, each with an id [Pi.n.k]
+    (paragraph n, sentence k): what the LLM reads and cites as evidence. Returns (lines, {id: (n, k, text)})."""
+    secs = {s["n"]: s for s in struct["sections"] if set(s.get("roles") or []) & set(FRAMING)}
+    order = lambda p: (0 if "doco:Abstract" in (secs[p["section"]].get("roles") or []) else 1, p["n"])
+    paras = sorted((p for p in struct["paragraphs"] if p["section"] in secs and p["kind"] == "paragraph"), key=order)
+    lines, ids, size = [], {}, 0
+    for p in paras:
+        for k, (a, b) in enumerate(p.get("sentences") or [(0, len(p["text"]))], 1):
+            text = re.sub(r"\s+", " ", p["text"][a:b]).strip()
+            if len(text) < 15:
+                continue
+            if size + len(text) > limit:
+                return lines, ids
+            sid = f"P{i}.{p['n']}.{k}"
+            ids[sid] = (p["n"], k, text)
+            lines.append(f"    [{sid}] {text}")
+            size += len(text)
+    return lines, ids
+
+
+def paper_groups(pids):
+    """Groups of at most GROUP_SIZE papers that belong together: Louvain over the citations between them and the
+    works they both cite (bibliographic coupling); small groups are merged so one request can compare papers."""
+    import networkx as nx
+    g = nx.Graph()
+    g.add_nodes_from(pids)
+    cites = {}
+    for e in kb.get_graph()["edges"]:
+        if e["relation"] == "cites":
+            cites.setdefault(e["source"], set()).add(e["target"])
+    for a in pids:
+        for b in pids:
+            if a < b:
+                w = (b in cites.get(a, ())) + (a in cites.get(b, ())) + \
+                    0.3 * len(cites.get(a, set()) & cites.get(b, set()))
+                if w:
+                    g.add_edge(a, b, weight=w)
+    groups = []
+    for c in nx.community.louvain_communities(g, seed=42, weight="weight"):
+        c = sorted(c)
+        groups += [c[i:i + GROUP_SIZE] for i in range(0, len(c), GROUP_SIZE)]
+    groups.sort(key=len)
+    merged = []
+    for grp in groups:
+        if merged and len(merged[-1]) + len(grp) <= GROUP_SIZE:
+            merged[-1] += grp
+        else:
+            merged.append(list(grp))
+    return merged
+
+
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["new_approaches", "papers", "sections"],
+          "properties": {
+              "new_approaches": {"type": "array", "items": {
+                  "type": "object", "additionalProperties": False, "required": ["name", "description", "evidence"],
+                  "properties": {"name": {"type": "string"}, "description": {"type": "string"},
+                                 "evidence": {"type": "array", "items": {"type": "string"},
+                                              "description": "ids Pn.a.b of the sentences that describe or name "
+                                                             "this algorithm"}}}},
+              "papers": {"type": "array", "items": {
+                  "type": "object", "additionalProperties": False, "required": ["p", "roles", "approaches"],
+                  "properties": {
+                      "p": {"type": "integer"},
+                      "roles": {"type": "array", "items": {"type": "string", "enum": ROLE_LIST}},
+                      "approaches": {"type": "array", "items": {
+                          "type": "object", "additionalProperties": False,
+                          "required": ["approach", "roles", "evidence"],
+                          "properties": {"approach": {"type": "string"},
+                                         "roles": {"type": "array",
+                                                   "items": {"type": "string", "enum": ROLE_LIST}},
+                                         "evidence": {"type": "array", "items": {"type": "string"},
+                                                      "description": "ids Pn.a.b of this paper's sentences that "
+                                                                     "show how it serves the approach"}}}}}}},
+              "sections": {"type": "array", "items": {
+                  "type": "object", "additionalProperties": False,
+                  "required": ["p", "s", "roles", "approaches", "unneeded"],
+                  "properties": {"p": {"type": "integer"},
+                                 "s": {"type": "integer", "description": "the N of sN in the outline"},
+                                 "roles": {"type": "array", "items": {"type": "string", "enum": ROLE_LIST}},
+                                 "approaches": {"type": "array", "items": {"type": "string"}},
+                                 "unneeded": {"type": "boolean"}}}}}}
+
+
+def _statements(group):
+    """Citation statements between the papers of a group (paper ids in the knowledge base): 'P2 -> P5: ...'."""
+    index = {pid: i for i, pid in enumerate(group)}
+    out = []
+    for n in kb.get_graph()["nodes"]:
+        if n["id"] not in index:
+            continue
+        for src, note in (n.get("ref_notes") or {}).items():
+            if src in index:
+                types = Counter(t for c in note.get("contexts") or [] for t in c.get("cito") or [])
+                if types:
+                    out.append(f"P{index[src]} -> P{index[n['id']]}: " +
+                               ", ".join(f"{t} ({k})" for t, k in types.most_common(3)))
+    return out
+
+
+def project_goal() -> str:
+    """The project's research question(s) (question.py stores them in the questions table): the goal the approaches
+    serve. Empty when the project has none."""
+    try:
+        with kb._connect() as conn:
+            rows = conn.execute("SELECT text FROM questions ORDER BY id").fetchall()
+    except Exception:   # no questions table yet
+        return ""
+    return "\n".join(f"- {r['text'].strip()}" for r in rows if (r["text"] or "").strip())
+
+
+def label_group(group, structs, rules, title_of, on_status=lambda text: None, statements=True):
+    """One LLM request: the approaches, and per paper its roles and what it offers each approach, per section its
+    approaches, roles and whether it is needed, from titles, abstracts, introductions and section names.
+    group: keys (paper ids, or file hashes of papers not in the knowledge base yet). Returns
+    {key: {"roles", "approaches": {name: [roles]}, "units": {section n: {...}}}} and stores new approaches."""
+    from extractor import generate_text
+    vocab = approaches()
+    lines, sids = [], {}   # sentence id -> (paper key, paragraph n, sentence k, text)
+    for i, key in enumerate(group):
+        st = structs[key]
+        lines.append(f"\n[P{i}] {title_of(key)}")
+        numbered, ids = _numbered(st, i, INTRO_CHARS + 3000)
+        sids.update({sid: (key, *v) for sid, v in ids.items()})
+        lines.append("  Abstract, introduction, related work (sentence ids [Pn.a.b]):")
+        lines += numbered or ["    (none found)"]
+        lines.append("  Outline:")
+        for n, r in rules[key].items():
+            if r["how"] == "skip":
+                continue
+            s = st["sections"][r["section"]]
+            names = ", ".join(structure.ROLE_NAMES.get(x, x) for x in s.get("roles") or []) or "no known role"
+            lines.append(f"    s{n} {s['number']} {s['title']} [{names}; {_chars(st, r)} characters]")
+    stmts = _statements(group) if statements else []
+    roles = "; ".join(f"{k} = {v}" for k, v in PAPER_ROLES.items())
+    goal = project_goal()
+    prompt = (
+        "Below are related papers of one research project: titles, abstracts, introductions and outlines (section "
+        "names sN with their rhetorical roles). The project builds an algorithm pool: the algorithms that can "
+        "produce what its goal asks for.\n\n" +
+        (f"Goal of the project (its research question):\n{goal}\n\n" if goal else
+         "The project has no stated goal: take the research problem these papers share as the goal.\n\n") +
+        "1. Approaches: the different ALGORITHM families that produce what the goal asks for - computational or "
+        "experimental procedures one could run to reach the goal (e.g. for proposing candidate reactions that a "
+        "transition-state search confirms: reactive molecular dynamics with event detection, enumeration of bond "
+        "changes on the molecular graph, reaction templates or rule families, structure-activity ranking of "
+        "reaction sites, language-model proposals; for a prediction task: physics-based, data-driven, hybrid "
+        "models). An approach is a way of reaching the goal, NOT a research field or a kind of knowledge: papers "
+        "that only measure or compute mechanisms, barriers or rate constants are not approaches of their own - "
+        "they serve the approaches that use their knowledge (as theory) or that can be tested against their data "
+        "(as benchmark). Include algorithm families the papers only review or mention as alternatives. Use the "
+        "existing approaches below where they fit; add one (new_approaches: short name, one-sentence description "
+        f"of the algorithm) only when none fits. Usually 3-10, at most {MAX_APPROACHES} in all. For every new "
+        "approach give as evidence the ids [Pn.a.b] of 1-4 sentences below that describe or name this algorithm "
+        "(prefer sentences that cite the works using it); an approach without such a sentence is not added.\n"
+        "2. papers: for every paper Pn its roles (one or more, the main role first; " + roles + ") and, for every "
+        "approach it serves (several are common), the roles it plays FOR THAT approach: method = it offers a usable "
+        "method, algorithm or procedure for it; benchmark = a usable dataset, benchmark or test protocol; theory = "
+        "the mechanism or model the approach rests on; problem = observations and measurements of the problem it "
+        "addresses; review = an overview of it. A mechanism study usually serves several approaches with theory "
+        "and problem. Judge the papers against each other: the paper that proposes a method has the method role, a "
+        "paper that only applies it does not. For every approach a paper serves give as evidence the ids of 1-3 of "
+        "THAT paper's sentences that show it (e.g. \"we use reactive MD to ...\", \"rate constants were "
+        "measured ...\"); only ids that appear below.\n"
+        "3. sections: for every section sN of every paper (s = N): the approaches it is about (empty if it is about "
+        "the whole paper), the roles it serves (problem = observations and measurements, theory = mechanism or "
+        "model, method = how something is made, measured or computed, benchmark = data or comparisons meant for "
+        "reuse, review = overview of other work; a general title such as \"Results and Discussion\" serves the "
+        "paper's own roles), and unneeded = true ONLY when its title clearly shows content that no approach needs "
+        "for building the algorithm pool: proofs of theorems or lemmas, derivations of known results, lists of "
+        "instruments and suppliers, raw data tables, notation, long surveys of other work. Sections that define a "
+        "method, its equations or steps, the materials used, data, experiments or results are always needed; when "
+        "unsure, unneeded = false. A data or code availability statement is needed (it says where datasets are). "
+        "A short label such as Keywords or Graphical abstract over thousands of characters is a mis-detected "
+        "heading with body text under it: needed.\n"
+        "Use approach names exactly as listed or as you add them.\n\n"
+        "Existing approaches:\n" + ("\n".join(f"- {t['name']}: {t['description']}" for t in vocab) or "(none yet)") +
+        ("\n\nCitation statements between these papers:\n" + "\n".join(stmts) if stmts else "") +
+        "\n" + "\n".join(lines))
+    on_status(f"Finding the approaches and labelling the sections of {len(group)} papers (1 LLM request)...")
+    out = json.loads(generate_text(prompt, json_schema=SCHEMA, timeout_ms=300_000, task="layer"))
+    names = {t["name"] for t in vocab}
+    valid = lambda ids: [sids[x.strip(" []")] for x in ids if x.strip(" []") in sids]
+    # a new approach needs at least one real sentence behind it
+    new = [t for t in out["new_approaches"] if t["name"] and t["name"] not in names and valid(t.get("evidence", []))]
+    new = new[:max(0, MAX_APPROACHES - len(vocab))]
+    if new:
+        with kb._lock, kb._connect() as conn:
+            conn.executemany("INSERT OR IGNORE INTO segment_approaches VALUES (?,?)",
+                             [(t["name"], t["description"]) for t in new])
+    known = names | {t["name"] for t in new}
+    keep = lambda xs: [x for x in dict.fromkeys(xs) if x in known]
+    result = {key: {"roles": [], "approaches": {}, "units": {}} for key in group}
+    rows = [(t["name"], key, "defines", n, k, text) for t in new for key, n, k, text in valid(t["evidence"])]
+    for p in out["papers"]:
+        if 0 <= p["p"] < len(group):
+            paper = result[group[p["p"]]]
+            paper["roles"] = list(dict.fromkeys(p["roles"]))
+            for a in p["approaches"]:
+                if a["approach"] in known:
+                    paper["approaches"].setdefault(a["approach"], [])
+                    paper["approaches"][a["approach"]] = list(dict.fromkeys(paper["approaches"][a["approach"]] + a["roles"]))
+                    rows += [(a["approach"], key, "serves", n, k, text) for key, n, k, text in valid(a.get("evidence", []))
+                             if key == group[p["p"]]]   # only the paper's own sentences
+    with kb._lock, kb._connect() as conn:   # the papers of this group were labelled again: their sentences too
+        conn.executemany("DELETE FROM approach_evidence WHERE paper_key=?", [(key,) for key in group])
+        conn.executemany("INSERT OR IGNORE INTO approach_evidence VALUES (?,?,?,?,?,?)", rows)
+    for s in out["sections"]:
+        if not 0 <= s["p"] < len(group):
+            continue
+        key, n = group[s["p"]], str(s["s"])
+        rule = rules[key].get(n)
+        if not rule or rule["how"] == "skip":
+            continue
+        sec_roles = set(structs[key]["sections"][rule["section"]].get("roles") or [])
+        # never for the abstract, introduction or conclusion, nor for a long section under a label-like title (a
+        # mis-detected heading: "Keywords" over pages of body text)
+        unneeded = bool(s["unneeded"]) and not sec_roles & KEEP_ALWAYS and not (
+            LABEL_TITLES.search(structs[key]["sections"][rule["section"]]["title"]) and _chars(structs[key], rule) > 1500)
+        result[key]["units"][n] = {
+            # rule roles stay; the LLM gives roles where the rhetorical role says nothing
+            "roles": rule["roles"] if rule["how"] == "rhetoric" else list(dict.fromkeys(s["roles"])),
+            "approaches": keep(s["approaches"]),
+            "how": "unneeded" if unneeded else rule["how"]}
+    for paper in result.values():   # a section without roles serves the roles of its paper
+        for u in paper["units"].values():
+            u["roles"] = u["roles"] or paper["roles"]
+    return result
+
+
+def _merge(rules, got):
+    """Rule labels of a paper plus what the LLM gave (got may be None: rule labels only)."""
+    units = {k: dict(r) for k, r in rules.items()}
+    for k, r in (got or {}).get("units", {}).items():
+        if k in units:
+            units[k].update(r)
+    for r in units.values():   # a section the LLM left out serves the paper's roles
+        if got and r["how"] == "llm" and not r["roles"]:
+            r["roles"] = got["roles"]
+    return {"version": VERSION, "complete": bool(got), "roles": (got or {}).get("roles", []),
+            "approaches": (got or {}).get("approaches", {}), "units": units}
+
+
+def _run(groups, structs, rules, title_of, on_status, statements):
+    labelled, counts = {}, {"requests": 0, "failed": 0}
+    for group in groups:
+        try:
+            labelled.update(label_group(group, structs, rules, title_of, on_status, statements))
+            counts["requests"] += 1
+        except Exception as e:
+            print(f"Sections not labelled ({type(e).__name__}: {str(e)[:150]})")
+            counts["failed"] += 1
+            if counts["failed"] >= 2:
+                break
+    return labelled, counts
+
+
+def label_all(on_status=lambda text: None, llm=True) -> dict:
+    """Label the papers of the knowledge base without a current literature layer: rules for all of them, then one
+    LLM request per group. Returns counts. Papers whose LLM step failed keep the rule labels and are tried again
+    on the next run."""
+    init_table()
+    _reset_outdated()
+    todo, structs, rules = [], {}, {}
+    for p in kb.list_papers():
+        seg = get(p["id"])
+        if seg and (seg.get("complete") or not llm):
+            continue
+        st = kb.get_structure(p["id"])
+        if not st or not st.get("sections"):
+            continue
+        todo.append(p["id"])
+        structs[p["id"]] = st
+        rules[p["id"]] = by_rule(st)
+    counts = {"papers": len(todo), "requests": 0, "failed": 0}
+    if not todo:
+        return counts
+    titles = {p["id"]: p["title"] for p in kb.list_papers()}
+    labelled = {}
+    if llm:
+        labelled, c = _run(paper_groups(todo), structs, rules, titles.get, on_status, True)
+        counts.update(c)
+    for pid in todo:
+        _store(pid, _merge(rules[pid], labelled.get(pid)))
+    return counts
+
+
+def label_files(items, on_status=lambda text: None) -> dict:
+    """Label papers that are not in the knowledge base yet, before their extraction: items {file hash: {"title",
+    "struct"}}. Stored in segments_pending (adopt() moves them once the paper is stored). Returns {hash: labels}."""
+    init_table()
+    _reset_outdated()
+    keys = [h for h, it in items.items() if it.get("struct") and it["struct"].get("sections")]
+    structs = {h: items[h]["struct"] for h in keys}
+    rules = {h: by_rule(structs[h]) for h in keys}
+    groups = [keys[i:i + GROUP_SIZE] for i in range(0, len(keys), GROUP_SIZE)]
+    labelled, _ = _run(groups, structs, rules, lambda h: items[h].get("title") or "", on_status, False)
+    out = {}
+    with kb._lock, kb._connect() as conn:
+        for h in keys:
+            out[h] = _merge(rules[h], labelled.get(h))
+            conn.execute("INSERT OR REPLACE INTO segments_pending VALUES (?,?)",
+                         (h, json.dumps(out[h], ensure_ascii=False)))
+    return out
+
+
+# ---------- Reading ----------
+
+def _norm(text):
+    return re.sub(r"[^a-z0-9]", "", (text or "").lower())
+
+
+def _words(text):
+    return set(re.findall(r"[a-z0-9]{3,}", (text or "").lower()))
+
+
+def _same_sentence(a, b) -> bool:
+    """The same sentence read by two parsers (structure.py and citations.py differ in spaces, hyphens, markers):
+    one contains the start of the other, or they share most of their words."""
+    ka, kb_ = _norm(a), _norm(b)
+    if not ka or not kb_:
+        return False
+    if ka[:60] in kb_ or kb_[:60] in ka:
+        return True
+    wa, wb = _words(a), _words(b)
+    return len(wa) >= 5 and len(wb) >= 5 and len(wa & wb) / min(len(wa), len(wb)) >= 0.8
+
+
+def _para_sentences(para) -> list:
+    return [re.sub(r"\s+", " ", para["text"][a:b]).strip() for a, b in para.get("sentences") or []]
+
+
+def evidence(approach=None) -> list:
+    """The sentences behind the approaches - a citation graph whose nodes are sentences: per sentence its approach,
+    kind (defines / serves), paper, page, position, text, and the works it cites (from the paper's citation
+    contexts, citations.py: title, whether that work is in the knowledge base). Papers not stored yet are left out."""
+    init_table()
+    with kb._connect() as conn:
+        q = "SELECT * FROM approach_evidence" + (" WHERE approach=?" if approach else "") + \
+            " ORDER BY approach, kind, paper_key, para, sent"
+        rows = [dict(r) for r in conn.execute(q, (approach,) if approach else ())]
+        in_kb = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM papers")}
+    out, papers = [], {}
+    for r in rows:
+        if r["paper_key"] not in in_kb:
+            continue
+        if r["paper_key"] not in papers:
+            paper = kb.get_paper(r["paper_key"])
+            papers[r["paper_key"]] = (paper["metadata"].get("references") or [], kb.get_structure(r["paper_key"]) or {})
+        refs, st = papers[r["paper_key"]]
+        para = next((p for p in st.get("paragraphs", []) if p["n"] == r["para"]), None)
+        # the sentence itself, and its neighbours in the paragraph: a sentence that names an algorithm often has
+        # its citation in the next or previous sentence ("X explores ... . It was applied to Y [12].")
+        sents = [p_text for p_text in _para_sentences(para)] if para else []
+        own = r["text"]
+        k = r["sent"] - 1
+        near = [sents[j] for j in (k - 1, k + 1) if 0 <= j < len(sents)] if sents else []
+        cites, seen = [], set()
+        for text, how in [(own, "sentence")] + [(t, "nearby") for t in near]:
+            for ref in refs:   # this paper's citing sentences (citation contexts) that are this sentence
+                if ref.get("title") in seen:
+                    continue
+                if any(_same_sentence(text, c.get("text")) for c in ref.get("contexts") or []):
+                    seen.add(ref.get("title"))
+                    cites.append({"title": ref.get("title"), "year": ref.get("year"), "doi": ref.get("doi"),
+                                  "in_kb": kb.node_id("paper", ref.get("title") or "") in in_kb, "via": how})
+        sec = st["sections"][para["section"]] if para and para["section"] is not None else None
+        out.append({"approach": r["approach"], "kind": r["kind"], "paper_id": r["paper_key"],
+                    "paper": in_kb[r["paper_key"]], "section": (sec or {}).get("title", ""),
+                    "page": (min(x["page"] for x in para["parts"]) + 1) if para and para.get("parts") else None,
+                    "paragraph": r["para"], "sentence": r["sent"], "text": r["text"], "cites": cites})
+    return out
+
+
+def needed(seg) -> set:
+    """Section numbers whose text the concept extraction reads: everything but skip and unneeded."""
+    return {r["section"] for r in seg["units"].values() if r["how"] not in ("skip", "unneeded")}
+
+
+def units_for(pid, role=None, approach=None) -> list:
+    """The sections of a paper that serve a role and / or an approach (summaries serve every role): [unit dict]."""
+    seg = get(pid)
+    if not seg:
+        return []
+    out = []
+    for key, r in seg["units"].items():
+        if r["how"] in ("skip", "unneeded"):
+            continue
+        if role and not (role in r["roles"] or ALL in r["roles"]):
+            continue
+        if approach and r["approaches"] and approach not in r["approaches"]:
+            continue
+        out.append({"key": key, **r})
+    return sorted(out, key=lambda u: u["paras"][0])
+
+
+def text_for(pid, units, captions=True) -> list:
+    """The paragraphs (and figure captions) of these sections: [paragraph dict] in reading order."""
+    st = kb.get_structure(pid) or {"paragraphs": []}
+    keep = {}
+    for u in units:
+        keep.update((n, u["section"]) for n in range(u["paras"][0], u["paras"][1] + 1))
+    return [p for p in st["paragraphs"] if p["n"] in keep and (
+        p["kind"] == "paragraph" and p["section"] == keep[p["n"]] or captions and p["kind"] == "caption")]
+
+
+def for_paper(pid) -> dict | None:
+    """The literature layer of a paper for the UI: its roles, what it offers each approach, and the labels of
+    every section."""
+    seg = get(pid)
+    if not seg:
+        return None
+    by_section = {}
+    for key, r in seg["units"].items():
+        by_section.setdefault(r["section"], []).append({"key": key, "roles": r["roles"], "approaches": r["approaches"],
+                                                        "how": r["how"], "paras": r["paras"]})
+    return {"roles": seg["roles"], "approaches": seg["approaches"], "complete": seg.get("complete", False),
+            "sections": by_section}
+
+
+def concept_labels(pid) -> dict:
+    """Roles and approaches of the entities of a paper, from the sections they are mentioned in (extract first,
+    sort afterwards): {entity id: {"roles": [...], "approaches": [...]}}. Mentions in skipped sections add nothing;
+    in the abstract, conclusion or a section about the whole paper they add the paper's roles and approaches."""
+    seg = get(pid)
+    if not seg:
+        return {}
+    with kb._connect() as conn:
+        rows = conn.execute("SELECT ref, loc_json FROM mentions WHERE paper_id=?", (pid,)).fetchall()
+    out = {}
+    for r in rows:
+        sec = ((json.loads(r["loc_json"] or "{}").get("pos") or {}).get("section"))
+        u = seg["units"].get(str(sec))
+        if not u or u["how"] == "skip":
+            continue
+        d = out.setdefault(r["ref"], {"roles": Counter(), "approaches": Counter()})
+        summary = ALL in u["roles"]   # abstract / conclusion: what the paper as a whole is about
+        d["roles"].update(seg["roles"] if summary else u["roles"])
+        d["approaches"].update(u["approaches"] if u["approaches"] and not summary else list(seg["approaches"]))
+    return {ref: {"roles": [x for x, _ in d["roles"].most_common()],
+                  "approaches": [x for x, _ in d["approaches"].most_common()]} for ref, d in out.items()}
+
+
+POOL_TYPES = {"method": "methods", "dataset": "datasets", "metric": "metrics"}
+
+
+def matrix() -> dict:
+    """The approach x role table and the algorithm pool: per approach its description, per role the papers that
+    play it for this approach, and the methods, datasets and metrics whose mentions lie in its sections."""
+    rows = {a["name"]: {"name": a["name"], "description": a["description"], "papers": {r: [] for r in ROLE_LIST},
+                        **{v: Counter() for v in POOL_TYPES.values()}} for a in approaches()}
+    with kb._connect() as conn:
+        types = {r["id"]: (r["type"], r["label"]) for r in conn.execute("SELECT id, type, label FROM nodes")}
+    for p in kb.list_papers():
+        seg = get(p["id"])
+        if not seg:
+            continue
+        for name, roles in seg["approaches"].items():
+            for role in roles:
+                if name in rows and role in rows[name]["papers"]:
+                    rows[name]["papers"][role].append({"id": p["id"], "title": p["title"]})
+        for ref, lab in concept_labels(p["id"]).items():
+            kind, label = types.get(ref, (None, None))
+            if kind in POOL_TYPES:
+                for name in lab["approaches"]:
+                    if name in rows:
+                        rows[name][POOL_TYPES[kind]][(ref, label)] += 1
+    out = []
+    for row in rows.values():
+        for v in POOL_TYPES.values():
+            row[v] = [{"id": ref, "label": label, "papers": k} for (ref, label), k in row[v].most_common()]
+        out.append(row)
+    return {"roles": ROLE_LIST, "approaches": out}
+
+
+def stats() -> dict:
+    """How the text splits: the share of characters skipped / labelled by rule / by the LLM / unneeded."""
+    init_table()
+    chars = Counter()
+    for p in kb.list_papers():
+        seg, st = get(p["id"]), kb.get_structure(p["id"])
+        if not seg or not st:
+            continue
+        size = {q["n"]: len(q.get("text") or "") for q in st["paragraphs"]}
+        for r in seg["units"].values():
+            chars[r["how"]] += sum(size.get(n, 0) for n in range(r["paras"][0], r["paras"][1] + 1))
+    total = sum(chars.values()) or 1
+    return {"share": {k: round(v / total, 3) for k, v in chars.items()}}

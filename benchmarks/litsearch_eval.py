@@ -11,6 +11,9 @@ Usage (from the program folder):
   python benchmarks/litsearch_eval.py run --mode search --n 50 # "Search" button: no LLM
   python benchmarks/litsearch_eval.py run --mode key --n 20    # "Key papers": about 3 LLM requests per question
   python benchmarks/litsearch_eval.py report --mode key
+  python benchmarks/litsearch_eval.py run --mode search --template   # with the question template (question.py):
+                                                                     # 1 more LLM request per question to fill it
+  python benchmarks/litsearch_eval.py compare --mode search          # the same questions with and without template
 
 Every answer is stored in benchmarks/runs/<mode>/<question index>.json, so an interrupted run (e.g. a used-up
 free LLM quota) continues where it stopped; --redo asks again. The user's knowledge base is not touched.
@@ -107,24 +110,35 @@ def load_questions(args):
     return questions[:args.n]
 
 
-def ask(discover, mode, question):
+def ask(discover, mode, question, template=False):
     t = time.time()
+    plan, filled = None, None
+    if template:  # fill the question template, link its concepts to ontologies, compile its queries
+        import question as Q
+        filled = Q.ground(Q.fill(question))
+        plan = Q.compile_queries(filled)
     if mode == "search":
-        out = discover.search(question)
+        out = discover.search(question, plan=plan)
         answer = {"ranked": [i["title"] for i in out["results"]]}
     else:
         trace = {}
-        out = discover.key_papers(question, trace=trace)
+        out = discover.key_papers(question, trace=trace, plan=plan)
         answer = {"picks": [i["title"] for i in out["results"]], "shortlist": trace.get("shortlist", []),
                   "found": trace.get("found", []), "queries": out["queries"], "readings": out["readings"],
                   "notes": out["notes"]}
     answer.update(errors=out["errors"], seconds=round(time.time() - t))
+    if filled:
+        answer["template"] = {k: filled[k] for k in ("question_type", "domain", "relation")}
+        answer["template"]["slots"] = {k: {"term": filled[k]["term"], "linked": (filled[k].get("ground") or {}).get("id"),
+                                           "parts": [p["id"] for p in filled[k].get("parts", [])]}
+                                       for k in Q.SLOTS if filled[k]["term"]}
+        answer["template"]["boolean"] = plan["boolean"]
     return answer
 
 
 def run(args):
     discover = setup()
-    folder = RUNS / args.mode
+    folder = RUNS / (args.mode + ("-template" if args.template else ""))
     folder.mkdir(parents=True, exist_ok=True)
     questions = load_questions(args)
     for n, q in enumerate(questions):
@@ -133,7 +147,7 @@ def run(args):
             continue
         print(f"[{n + 1}/{len(questions)}] {q['query'][:90]}")
         try:
-            answer = ask(discover, args.mode, q["query"])
+            answer = ask(discover, args.mode, q["query"], args.template)
         except Exception as e:  # e.g. LLM quota used up: stop, the next run continues here
             print(f"  stopped: {type(e).__name__}: {str(e)[:200]}")
             break
@@ -166,7 +180,7 @@ def recall(gold, titles, k=None):
 
 def report(args):
     sys.path.insert(0, str(ROOT))
-    folder = RUNS / args.mode
+    folder = RUNS / (args.mode + ("-template" if getattr(args, "template", False) else ""))
     answers = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.json"))]
     if not answers:
         print(f"no answers in {folder}")
@@ -183,7 +197,7 @@ def report(args):
         for g in ("all", q["query_set"], f"specificity {q['specificity']}"):
             groups[g].append(row)
 
-    print(f"\nLitSearch, mode {args.mode}: {len(answers)} questions "
+    print(f"\nLitSearch, mode {folder.name}: {len(answers)} questions "
           f"(mean {sum(a['seconds'] for a in answers) / len(answers):.0f} s per question)")
     print(f"{'':22}{'n':>4}" + "".join(f"{c:>12}" for c in columns))
     for g, rows in sorted(groups.items(), key=lambda x: (x[0] != "all", x[0])):
@@ -196,13 +210,40 @@ def report(args):
         print("source errors (questions affected): " + ", ".join(f"{s} {n}" for s, n in errors.items()))
 
 
+def compare(args):
+    """The questions answered both with and without the template: recall side by side, and where they differ."""
+    sys.path.insert(0, str(ROOT))
+    field, k = ("ranked", 20) if args.mode == "search" else ("picks", None)
+    plain, tpl = RUNS / args.mode, RUNS / (args.mode + "-template")
+    rows = []
+    for path in sorted(tpl.glob("*.json")):
+        other = plain / path.name
+        if not other.exists():
+            continue
+        a, b = json.loads(other.read_text(encoding="utf-8")), json.loads(path.read_text(encoding="utf-8"))
+        gold = a["question"]["gold"]
+        rows.append((recall(gold, a[field], k), recall(gold, b[field], k), a["seconds"], b["seconds"], a["question"]["query"]))
+    if not rows:
+        print("no questions answered both ways")
+        return
+    n = len(rows)
+    label = "R@20" if k else "picks"
+    print(f"\n{n} questions, {label}: without template {sum(r[0] for r in rows) / n:.1%}, "
+          f"with template {sum(r[1] for r in rows) / n:.1%}; mean time {sum(r[2] for r in rows) / n:.0f} s vs "
+          f"{sum(r[3] for r in rows) / n:.0f} s")
+    for r in rows:
+        if r[0] != r[1]:
+            print(f"  {r[0]:.0%} -> {r[1]:.0%}  {r[4][:100]}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("prepare")
-    for name in ("run", "report"):
+    for name in ("run", "report", "compare"):
         s = sub.add_parser(name)
         s.add_argument("--mode", choices=["search", "key"], default="search")
+        s.add_argument("--template", action="store_true", help="use the question template (question.py)")
         if name == "run":
             s.add_argument("--n", type=int, default=20, help="number of questions")
             s.add_argument("--seed", type=int, default=0)
@@ -211,7 +252,7 @@ def main():
             s.add_argument("--pause", type=float, default=2, help="seconds between questions")
             s.add_argument("--redo", action="store_true", help="ask again even if an answer is stored")
     args = p.parse_args()
-    {"prepare": lambda a: prepare(), "run": run, "report": report}[args.cmd](args)
+    {"prepare": lambda a: prepare(), "run": run, "report": report, "compare": compare}[args.cmd](args)
 
 
 if __name__ == "__main__":

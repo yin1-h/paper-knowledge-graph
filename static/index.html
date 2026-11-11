@@ -140,7 +140,8 @@
   .hl { position: absolute; pointer-events: none; mix-blend-mode: multiply; }
   .hl.para { background: rgba(255, 214, 10, .28); outline: 2px solid rgba(230, 170, 0, .7); border-radius: 2px; }
   .hl.sent { background: rgba(255, 140, 0, .5); }
-  .mention { background: #fff8db; border-left: 3px solid #e6aa00; padding: 6px 8px; margin: 6px 0;
+  .pos { font-size: 11px; color: #5a6f8f; margin-top: 2px; }
+.mention { background: #fff8db; border-left: 3px solid #e6aa00; padding: 6px 8px; margin: 6px 0;
              font-size: 13px; cursor: pointer; border-radius: 0 6px 6px 0; }
   .mention:hover, .mention.active { background: #ffefa8; }
   .mention .src { color: var(--muted); font-size: 11px; margin-top: 2px; }
@@ -153,6 +154,11 @@
   #findPane[hidden] { display: none; }
   #papersPane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #papersPane[hidden] { display: none; }
+  #qPanel:not(:empty) { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; max-height: 45vh; overflow: auto; }
+  #qPanel table { border-collapse: collapse; width: 100%; }
+  #qPanel td { padding: 3px 4px; vertical-align: top; border-bottom: 1px solid var(--border); }
+  #qPanel input[type=text] { width: 100%; box-sizing: border-box; font-size: 12px; }
+  #qPanel .names { color: var(--muted); font-size: 11px; }
   #papersBox { padding: 10px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; }
   #papersBox #taskInput { flex: 1 1 100%; }
   #papersBox #yearFrom { width: 90px; }
@@ -193,6 +199,12 @@
   #legend { position: absolute; left: 12px; top: 10px; font-size: 12px; color: var(--muted); line-height: 1.7;
             background: rgba(255,255,255,.88); padding: 6px 10px; border-radius: 8px; pointer-events: none; }
   #legend b { display: inline-block; min-width: 24px; color: var(--text); }
+  #graph3d { position: absolute; inset: 0; z-index: 1; background: #f7f8fb; }
+  #view3dBox { position: absolute; top: 8px; right: 140px; z-index: 3; font-size: 12px; }
+  #view3dBox button { font-size: 12px; padding: 3px 9px; }
+  #legend3d { position: absolute; left: 12px; top: 10px; z-index: 2; font-size: 12px; color: var(--muted); line-height: 1.7;
+              background: rgba(255,255,255,.9); padding: 6px 10px; border-radius: 8px; }
+  #legend3d .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   #stats { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 12px;
            background: rgba(255,255,255,.85); padding: 3px 8px; border-radius: 6px; }
   @media (max-width: 900px) {
@@ -250,19 +262,38 @@ Tick files or folders to process only those, or to move them into a new project.
       </div>
       <input id="search" type="search" placeholder="Filter nodes..." style="margin-top:8px">
       <div class="filters" id="filters" style="margin-top:8px"></div>
-      <label style="font-size:13px">References:
+      <label style="font-size:13px" id="refsLabel" title="Cited works outside this project (papers view only)">References:
         <select id="showRefs">
           <option value="none">hide</option>
           <option value="important" selected>important only (★ / ★★ / baseline)</option>
           <option value="all">show all</option>
         </select></label>
+      <label style="font-size:13px" title="Show only the papers of this project that play this role (a paper can play several)">Papers by role:
+        <select id="roleFilter">
+          <option value="all" selected>all roles</option>
+          <option value="problem">problem</option>
+          <option value="theory">theory</option>
+          <option value="method">method</option>
+          <option value="benchmark">benchmark</option>
+          <option value="review">review</option>
+        </select></label>
+      <label style="font-size:13px" title="Concepts: every method, problem, theory ... as its own node. Papers: each paper of this project is one node (supernode) that holds its concepts; papers are linked by citations, shared references and shared concepts. Double-click a paper to open or close it. Claims: the findings of papers in this project and the citing sentences of other papers that support, dispute or use them (citation statements).">Graph level:
+        <select id="levelSel">
+          <option value="concepts" selected>concepts</option>
+          <option value="papers">papers (supernodes)</option>
+          <option value="claims">claims (findings)</option>
+        </select></label>
+      <div id="linkOpts" class="filters" style="font-size:13px">Links:
+        <label title="Paper A cites paper B (dashed arrow)"><input type="checkbox" data-link="cites" checked>cites</label>
+        <label title="Bibliographic coupling: both papers cite the same works; a work counts more the fewer papers here cite it"><input type="checkbox" data-link="coupling" checked>shared references</label>
+        <label title="Both papers have the same concepts (methods, problems, theories ...). Only topical similarity: two papers can share a concept without being related"><input type="checkbox" data-link="shares">topic similarity</label>
+      </div>
       <div class="btnrow">
         <button id="methodBtn">📘 Methodologies</button>
-        <button id="commBtn" title="Topic communities of the graph and their summaries">🧭 Topics</button>
       </div>
       <div class="btnrow">
         <button id="canonBtn" title="Merge different spellings of the same entity (abbreviation / full name / formula ...) into one node">🔗 Merge synonyms</button>
-        <button id="rdfBtn" title="Download the knowledge graph as RDF Turtle, with ontology links as skos:exactMatch / skos:closeMatch">⬇ Export RDF</button>
+        <button id="rdfBtn" title="Download the knowledge graph as RDF Turtle, with paper types (FaBiO), structure (DoCO / DEO), mentions (MiTO) and citations (CiTO / C4O)">⬇ Export RDF</button>
       </div>
     </details>
   </div>
@@ -277,6 +308,17 @@ Tick files or folders to process only those, or to move them into a new project.
     <div><b>★★</b> must-read reference (the paper builds on it, or several papers here cite it)</div>
     <div><b>◆</b> core methodology (stressed by a paper)</div>
     <div><b>◆◆</b> method proposed by a paper</div>
+  </div>
+  <div id="view3dBox"><button id="view3dBtn" title="All three layers stacked in 3D: claims on top, papers in the middle, concepts at the bottom. Drag to turn, scroll to zoom, right-drag to move; click a node for its details">🧊 3D layers</button></div>
+  <div id="graph3d" hidden></div>
+  <div id="legend3d" hidden>
+    <div><b>Top</b>: claims (findings) <span class="sw" style="background:#e0a030"></span></div>
+    <div><b>Middle</b>: papers <span class="sw" style="background:#3b6fe0"></span></div>
+    <div><b>Bottom</b>: concepts (coloured by type)</div>
+    <div>Statements: <span style="color:#2e8b57">supports</span> · <span style="color:#c43d3d">disputes</span> ·
+      <span style="color:#3b6fe0">uses</span> · <span style="color:#9aa3b2">discusses</span></div>
+    <label><input type="checkbox" id="crossLinks" checked> links between layers (paper ↔ its concepts / findings)</label>
+    <div>Drag: turn · scroll: zoom · right-drag: move · click: details</div>
   </div>
   <div id="stats"></div>
 </main>
@@ -306,8 +348,9 @@ Tick files or folders to process only those, or to move them into a new project.
 </div></div>
 
 <aside class="right">
-  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Find new papers for a research task and download them">📚 Find papers</button></div>
+  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Find new papers for a research task and download them">📚 Find papers</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button></div>
   <div class="scroll" id="detail"><p class="empty">Click a node in the graph or a paper in the folder tree.</p></div>
+  <div class="scroll" id="approachPane" hidden></div>
   <div id="findPane" hidden>
     <div id="findBox">
       <input id="findInput" type="text" placeholder="Ask a question in English">
@@ -323,7 +366,9 @@ Tick files or folders to process only those, or to move them into a new project.
       <input id="yearFrom" type="number" min="1900" max="2100" placeholder="from year">
       <button id="taskBtn" class="primary" title="All papers that match, most relevant first (no LLM, about 20 s)">Search</button>
       <button id="keyBtn" title="The 5-10 papers to read first, with their role: query expansion, a second more specific search, citation snowball and an LLM choice (about 3 LLM requests, 1-2 minutes)">★ Key papers</button>
+      <button id="qBtn" title="Fill a question template (object, property, factor, relation, method, conditions) from your question (1 LLM request) and link its concepts to ontology terms (Wikidata, ChEBI, GO, CSO, ... looked up online, nothing downloaded). Search and Key papers then also use the template's names and synonyms.">🧩 Structure</button>
     </div>
+    <div id="qPanel"></div>
     <div class="scroll" id="paperResults"></div>
   </div>
 </aside>
@@ -333,25 +378,30 @@ const COLORS = {
   paper: "#3b6fe0", author: "#e07b39", institution: "#8e5cc7", venue: "#2b9c8f",
   field: "#c7457a", keyword: "#7a8699", method: "#2e8b57", dataset: "#c9a227",
   concept: "#5a9bd8", task: "#d0644f", metric: "#9a7b4f",
-  result: "#b5651d", material: "#6d4c41", condition: "#00838f", class: "#9e9d24",
+  result: "#b5651d", material: "#6d4c41", condition: "#00838f", theory: "#5e35b1",
 };
 const LABELS = {
   paper: "Paper", author: "Author", institution: "Institution", venue: "Venue", field: "Field",
-  keyword: "Keyword", method: "Method / model", dataset: "Dataset", concept: "Concept", task: "Task", metric: "Metric",
-  result: "Result", material: "Material / system", condition: "Condition", class: "Ontology class",
+  keyword: "Keyword", method: "Method / model", dataset: "Dataset", concept: "Concept", task: "Task / problem", metric: "Metric",
+  result: "Result", material: "Material / system", condition: "Condition",
+  theory: "Theory / mechanism",
 };
+// Roles a paper can play (PAPER_ROLES in extractor.py); a paper has one or more
+const ROLE_LABELS = { problem: "Problem", theory: "Theory", method: "Method", benchmark: "Benchmark", review: "Review" };
 // Fixed relation types (same as RELATION_TYPES in extractor.py) plus the structural paper <-> entity relations
 const REL_LABELS = {
   based_on: "based on", improves_on: "improves on", outperforms: "outperforms", compared_with: "compared with",
   applied_to: "applied to", evaluated_on: "evaluated on", measured_by: "measured by", part_of: "part of",
   uses: "uses", achieves: "achieves", under_condition: "under condition",
+  addresses_problem: "addresses problem", grounded_in: "grounded in", explains: "explains", uses_theory: "uses theory",
   proposes: "proposes", uses_method: "uses method", addresses: "addresses task", uses_dataset: "uses dataset",
   evaluated_with: "evaluated with", reports: "reports", studies: "studies", has_condition: "has condition",
   mentions: "mentions", has_keyword: "keyword", cites: "cites", authored: "authored", affiliated_with: "affiliated with",
-  published_in: "published in", in_field: "field", is_a: "is a",
+  published_in: "published in", in_field: "field",
 };
 const SEMANTIC = new Set(["based_on", "improves_on", "outperforms", "compared_with", "applied_to", "evaluated_on",
-                          "measured_by", "part_of", "uses", "achieves", "under_condition", "proposes"]);
+                          "measured_by", "part_of", "uses", "achieves", "under_condition", "proposes",
+                          "addresses_problem", "grounded_in", "explains"]);
 const relName = r => REL_LABELS[r] || r.replace(/_/g, " ");
 const hidden = new Set(["keyword"]);   // node types hidden by default (keywords clutter the graph)
 let graphData = { nodes: [], edges: [] };
@@ -701,25 +751,41 @@ function nodeLabel(n) {
   let label = n.label.length > 40 ? n.label.slice(0, 38) + "…" : n.label;
   const mark = n.type === "paper" && !n.in_kb ? refMark(n) : n.type === "method" ? methodMark(n) : "";
   if (mark) label = mark + " " + label;
+  if (n.type === "paper" && n.in_kb && n.roles && n.roles.length) label += "\n" + n.roles.map(r => ROLE_LABELS[r] || r).join(" · ");
   return label;
 }
 
 // ---------- Graph ----------
 function buildFilters() {
   const present = new Set(graphData.nodes.map(n => n.type));
-  document.getElementById("filters").innerHTML = Object.keys(COLORS).filter(t => present.has(t)).map(t =>
+  const types = Object.keys(COLORS).filter(t => present.has(t));
+  document.getElementById("filters").innerHTML =
+    `<div style="font-size:12px;margin-bottom:2px">Node types: <a href="#" id="typesAll">select all</a> ·
+      <a href="#" id="typesNone">select none</a></div>` +
+    types.map(t =>
     `<label><input type="checkbox" data-t="${t}" ${hidden.has(t) ? "" : "checked"}>
       <span class="dot" style="background:${COLORS[t]}"></span>${LABELS[t]}</label>`).join("");
   document.querySelectorAll("#filters input").forEach(cb => cb.onchange = () => {
     cb.checked ? hidden.delete(cb.dataset.t) : hidden.add(cb.dataset.t); draw();
   });
+  const setAll = show => e => {   // every node type on or off at once
+    e.preventDefault();
+    types.forEach(t => show ? hidden.delete(t) : hidden.add(t));
+    buildFilters(); draw();
+  };
+  document.getElementById("typesAll").onclick = setAll(true);
+  document.getElementById("typesNone").onclick = setAll(false);
 }
 
-function visible() {
+// withRefs: also the cited works outside the project (papers view only; in the concepts view they have no
+// concepts and are only linked to the papers that cite them)
+function visible(withRefs = false) {
   const q = document.getElementById("search").value.trim().toLowerCase();
-  const showRefs = document.getElementById("showRefs").value;
+  const showRefs = withRefs ? document.getElementById("showRefs").value : "none";
   const refVisible = n => showRefs === "all" || (showRefs === "important" && isImportantRef(n));
-  const shownPapers = papersShown();
+  const role = document.getElementById("roleFilter").value;
+  const shownPapers = new Set([...papersShown()].filter(id => role === "all"
+    || (graphData.nodes.find(n => n.id === id)?.roles || []).includes(role)));
   let nodes = graphData.nodes.filter(n => !hidden.has(n.type) && (n.type !== "paper" || n.in_kb || refVisible(n))
                                       && !(n.type === "paper" && n.in_kb && !shownPapers.has(n.id)));
   const ids = new Set(nodes.map(n => n.id));
@@ -754,7 +820,7 @@ function renderPaperList() {
   const shown = papersShown();
   document.getElementById("paperList").innerHTML = rankedPapers().map(n => `<label title="${esc(n.label)}">
       <input type="checkbox" data-id="${esc(n.id)}" ${shown.has(n.id) ? "checked" : ""}>
-      <span>${esc(n.label)}${n.year ? ` (${esc(n.year)})` : ""}</span></label>`).join("")
+      <span>${esc(n.label)}${n.year ? ` (${esc(n.year)})` : ""}${(n.roles || []).length ? ` <span style="color:var(--muted)">[${n.roles.map(r => ROLE_LABELS[r] || r).join(", ")}]</span>` : ""}</span></label>`).join("")
     || '<span class="empty">No papers processed yet.</span>';
   document.querySelectorAll("#paperList input").forEach(cb => cb.onchange = () => {
     if (paperMode !== "custom") { paperPick.clear(); shown.forEach(id => paperPick.add(id)); paperMode = "custom"; }
@@ -766,8 +832,7 @@ document.querySelectorAll("[data-pm]").forEach(a => a.onclick = ev => {
   ev.preventDefault(); paperMode = a.dataset.pm; paperPick.clear(); renderPaperList(); draw();
 });
 
-function draw() {
-  renderPaperList();
+function conceptView() {
   const { nodes, edges } = visible();
   const degree = {};
   edges.forEach(e => { degree[e.source] = (degree[e.source] || 0) + 1; degree[e.target] = (degree[e.target] || 0) + 1; });
@@ -775,17 +840,352 @@ function draw() {
     id: n.id, label: nodeLabel(n), title: `${LABELS[n.type] || n.type}: ${n.label}`,
     ...nodeStyle(n, degree[n.id] || 0),
   }));
-  const visEdges = edges.map((e, i) => ({
-    id: i, from: e.source, to: e.target, arrows: "to", title: relName(e.relation),
-    label: SEMANTIC.has(e.relation) ? relName(e.relation) : undefined,
-    dashes: e.relation === "cites",
-    color: { color: "#c3c9d4", highlight: "#3b6fe0" }, font: { size: 10, color: "#888", strokeWidth: 3 },
-  }));
+  return { visNodes, visEdges: edges.map(conceptEdge), edges };
+}
+const citeTitle = e => {
+  const note = citeNote(e.source, e.target);
+  return "cites" + (note?.in_text != null ? ` · ${note.in_text}× in the text` : "")
+    + (note?.cito?.length ? ` · ${note.cito.map(t => CITO_LABELS[t] || t).join(", ")}` : "");
+};
+const conceptEdge = (e, i) => ({
+  id: i, from: e.source, to: e.target, arrows: "to", title: e.relation === "cites" ? citeTitle(e) : relName(e.relation),
+  label: SEMANTIC.has(e.relation) ? relName(e.relation) : undefined,
+  dashes: e.relation === "cites", ...(e.relation === "cites" ? { width: citeWidth(e.in_text) } : {}),
+  color: { color: "#c3c9d4", highlight: "#3b6fe0" }, font: { size: 10, color: "#888", strokeWidth: 3 },
+});
+
+// ---------- Supernode view: each paper of the project is one node that holds its concepts ----------
+// Papers are linked by
+//   "cites":    their references, with the relations that rest on the cited work
+//   "coupling": the works both cite (bibliographic coupling): papers citing the same literature usually work
+//               on related questions; this does not depend on how well the LLM extracted concepts
+//   "shares":   the concepts both have, shown as "topic similarity" and off by default: two papers can share a
+//               concept (e.g. both mention transition state theory in passing) without being related
+// A shared reference / concept counts more the fewer papers have it (log N / df, like IDF), so a work or concept
+// that every paper has (e.g. DFT) does not link everything.
+const SUPER_TYPES = new Set(["method", "task", "theory", "dataset", "metric", "material", "condition", "concept", "result"]);
+const LINKS_PER_PAPER = 3;    // a coupling / shares edge is drawn when it is among the 3 strongest of one of its papers
+const expanded = new Set();   // papers opened by double-click
+const superLevel = () => document.getElementById("levelSel").value === "papers";
+const linkOn = kind => document.querySelector(`#linkOpts input[data-link="${kind}"]`).checked;
+
+// Pairs of papers weighted by the sum of log(N / df) over what both have; each paper keeps its strongest pairs
+function weightedPairs(kind, papers, setOf, n) {
+  const df = {};
+  setOf.forEach(s => s.forEach(x => { df[x] = (df[x] || 0) + 1; }));
+  const idf = x => Math.log(n / df[x]);
+  const pairs = [];
+  for (let i = 0; i < papers.length; i++) for (let j = i + 1; j < papers.length; j++) {
+    const a = setOf.get(papers[i].id) || new Set(), b = setOf.get(papers[j].id) || new Set();
+    const shared = [...a].filter(x => b.has(x)).sort((x, y) => idf(y) - idf(x));
+    const weight = shared.reduce((sum, x) => sum + idf(x), 0);
+    if (weight > 0) pairs.push({ kind, source: papers[i].id, target: papers[j].id, shared, weight });
+  }
+  const strongest = {};
+  papers.forEach(p => {
+    strongest[p.id] = new Set(pairs.filter(e => e.source === p.id || e.target === p.id)
+      .sort((x, y) => y.weight - x.weight).slice(0, LINKS_PER_PAPER));
+  });
+  return { edges: pairs.filter(e => strongest[e.source].has(e) || strongest[e.target].has(e)), df };
+}
+
+function superView() {
+  const byId = new Map(graphData.nodes.map(n => [n.id, n]));
+  const kbPapers = graphData.nodes.filter(n => n.type === "paper" && n.in_kb);
+  // the concepts of each paper: the ends of every edge the paper states
+  const members = new Map(kbPapers.map(n => [n.id, new Set()]));
+  graphData.edges.forEach(e => e.papers.forEach(p => [e.source, e.target].forEach(x => {
+    const n = byId.get(x);
+    if (members.has(p) && n && SUPER_TYPES.has(n.type) && !hidden.has(n.type)) members.get(p).add(x);
+  })));
+  // the works each paper cites (for bibliographic coupling)
+  const citesOf = new Map(kbPapers.map(n => [n.id, new Set()]));
+  graphData.edges.forEach(e => { if (e.relation === "cites" && citesOf.has(e.source)) citesOf.get(e.source).add(e.target); });
+
+  const base = visible(true);   // the paper, role, reference and search filters of the concept view
+  const papers = base.nodes.filter(n => n.type === "paper" && n.in_kb);
+  const shown = new Set(papers.map(n => n.id));
+  const refs = new Set(base.nodes.filter(n => n.type === "paper" && !n.in_kb).map(n => n.id));
+  const target = id => shown.has(id) || refs.has(id);
+
+  const edges = [];
+  // cites, with the concept-level citations behind it (relations that rest on the cited work)
+  const behind = {};
+  graphData.edges.forEach(e => (e.references || []).forEach(r => (behind[r.paper + "|" + r.reference] ||= []).push(e)));
+  if (linkOn("cites")) {
+    const citeKeys = new Set();
+    graphData.edges.filter(e => e.relation === "cites" && shown.has(e.source) && target(e.target)).forEach(e => {
+      citeKeys.add(e.source + "|" + e.target);
+      edges.push({ kind: "cites", source: e.source, target: e.target, behind: behind[e.source + "|" + e.target] || [] });
+    });
+    Object.entries(behind).forEach(([k, rels]) => {   // a relation may rest on a work missing from the reference list
+      const [src, tgt] = k.split("|");
+      if (!citeKeys.has(k) && shown.has(src) && target(tgt)) edges.push({ kind: "cites", source: src, target: tgt, behind: rels });
+    });
+  }
+  const coupling = weightedPairs("coupling", papers, citesOf, kbPapers.length);
+  const shares = weightedPairs("shares", papers, members, kbPapers.length);
+  const df = shares.df, refDf = coupling.df;
+  if (linkOn("coupling")) edges.push(...coupling.edges);
+  if (linkOn("shares")) edges.push(...shares.edges);
+  // opened papers: their concepts and the edges they state (a concept of two open papers appears once)
+  const inner = new Set();
+  papers.filter(p => expanded.has(p.id)).forEach(p => members.get(p.id).forEach(c => inner.add(c)));
+  graphData.edges.forEach(e => {
+    const p = e.papers.find(x => expanded.has(x) && shown.has(x));
+    const ok = x => x === p || inner.has(x);
+    if (p && ok(e.source) && ok(e.target)) edges.push(e);
+  });
+
+  const visNodes = [
+    ...papers.map(n => {
+      const size = members.get(n.id).size, open = expanded.has(n.id);
+      return { id: n.id, label: nodeLabel(n) + `\n${open ? "▾" : "▸"} ${size} concepts`,
+        title: `${n.label}\n${size} concepts. Double-click to ${open ? "close" : "open"}.`,
+        shape: "box", margin: 8 + Math.min(10, size / 3),
+        font: { color: "#fff", size: 13 + Math.min(6, size / 5), bold: true },
+        borderWidth: open ? 3 : 1, color: { background: COLORS.paper, border: open ? "#f0a020" : "#fff" } };
+    }),
+    // cited works outside the project: empty supernodes (no concepts; worth downloading)
+    ...[...refs].filter(id => edges.some(e => e.target === id)).map(id => {
+      const n = byId.get(id);
+      return { id, label: nodeLabel(n), title: `Not in this project (no concepts): ${n.label}`, shape: "box", margin: 6,
+               font: { size: 11, color: "#555" }, borderWidth: 1, shapeProperties: { borderDashes: [4, 3] },
+               color: { background: "#eef0f4", border: "#9aa3b2" } };
+    }),
+    ...[...inner].map(id => {
+      const n = byId.get(id);
+      return { id, label: nodeLabel(n), title: `${LABELS[n.type] || n.type}: ${n.label}` + (df[id] > 1 ? ` (in ${df[id]} papers)` : ""),
+               ...nodeStyle(n, df[id] * 2) };
+    }),
+  ];
+  const visEdges = edges.map((e, i) => e.kind === "cites" ? {   // width: how often the citing paper cites it in its text
+      id: i, from: e.source, to: e.target, arrows: "to", dashes: true, width: citeWidth(citeNote(e.source, e.target)?.in_text),
+      title: citeTitle(e) + (e.behind.length ? ` · ${e.behind.length} relation(s) rest on it` : ""),
+      label: e.behind.length ? `cites (${e.behind.length})` : undefined,
+      color: { color: "#8fa0bf", highlight: "#3b6fe0" }, font: { size: 10, color: "#666", strokeWidth: 3 },
+    } : e.kind === "coupling" ? {
+      id: i, from: e.source, to: e.target, width: 1 + Math.min(7, e.weight),
+      title: `${e.shared.length} shared reference(s): ${e.shared.slice(0, 4).map(r => byId.get(r)?.label).join("; ")}${e.shared.length > 4 ? " …" : ""}`,
+      color: { color: "#5fb3a8", highlight: "#1f8a7c", opacity: 0.85 }, smooth: { type: "curvedCCW", roundness: 0.15 },
+    } : e.kind === "shares" ? {   // topic similarity: thinner and lighter than the citation-based links
+      id: i, from: e.source, to: e.target, width: 1 + Math.min(3, e.weight / 2), dashes: [2, 4],
+      title: `topic similarity: ${e.shared.length} shared concept(s): ${e.shared.slice(0, 6).map(c => byId.get(c)?.label).join(", ")}${e.shared.length > 6 ? " …" : ""}`,
+      color: { color: "#f0b86e", highlight: "#e07b00", opacity: 0.6 }, smooth: { type: "curvedCW", roundness: 0.15 },
+    } : conceptEdge(e, i));
+  return { visNodes, visEdges, edges, df, refDf, n: kbPapers.length };
+}
+
+// ---------- Claims view: findings and the citing sentences that support, dispute or use them ----------
+// Built from the citation statements (citations.py): every citing sentence has CiTO types and, when the cited
+// paper is in this project, the finding of that paper it is about. A claim node is such a finding; an edge
+// "citing paper -> claim" groups the sentences of one paper about it, coloured by their stance.
+const claimLevel = () => document.getElementById("levelSel").value === "claims";
+const STANCES = {
+  dispute: { types: ["disagreesWith", "critiques"], color: "#c43d3d", label: "disputes" },
+  support: { types: ["confirms", "citesAsEvidence"], color: "#2e8b57", label: "supports" },
+  use: { types: ["usesConclusionsFrom", "usesMethodIn", "usesDataFrom", "extends"], color: "#3b6fe0", label: "uses" },
+  mention: { types: [], color: "#9aa3b2", label: "discusses" },
+};
+const stanceOf = types => Object.keys(STANCES).find(k => STANCES[k].types.some(t => (types || []).includes(t))) || "mention";
+const wrap = (text, width = 34, max = 140) => {
+  const words = (text.length > max ? text.slice(0, max - 1) + "…" : text).split(" ");
+  const lines = [""];
+  words.forEach(w => { if ((lines.at(-1) + " " + w).length > width && lines.at(-1)) lines.push(w); else lines[lines.length - 1] = (lines.at(-1) + " " + w).trim(); });
+  return lines.join("\n");
+};
+
+function claimView() {
+  const byId = new Map(graphData.nodes.map(n => [n.id, n]));
+  const shown = new Set(visible(true).nodes.filter(n => n.type === "paper" && n.in_kb).map(n => n.id));
+  const claims = new Map(), groups = new Map();
+  graphData.nodes.forEach(cited => Object.entries(cited.ref_notes || {}).forEach(([src, note]) =>
+    (note.contexts || []).forEach(c => {
+      if (!c.claim || !shown.has(src)) return;
+      const cid = `claim|${cited.id}|${c.claim.n}`;
+      if (!claims.has(cid)) claims.set(cid, { id: cid, paper: cited.id, n: c.claim.n, text: c.claim.text });
+      const key = src + "|" + cid;
+      if (!groups.has(key)) groups.set(key, { kind: "statement", source: src, target: cid, sentences: [] });
+      groups.get(key).sentences.push(c);
+    })));
+  const edges = [...groups.values()];
+  edges.forEach(e => { e.stance = stanceOf(e.sentences.flatMap(c => c.cito || [])); });
+  claims.forEach(c => edges.push({ kind: "findingOf", source: c.id, target: c.paper }));
+  const paperIds = new Set(edges.flatMap(e => [e.source, e.target]).filter(id => byId.has(id)));
+  const visNodes = [
+    ...[...paperIds].map(id => {
+      const n = byId.get(id);
+      return { id, label: nodeLabel(n), title: n.label, shape: "box", margin: 8,
+               font: { color: "#fff", size: 13, bold: true }, color: { background: COLORS.paper, border: "#fff" } };
+    }),
+    ...[...claims.values()].map(c => ({ id: c.id, label: wrap(c.text), title: `Finding of ${byId.get(c.paper)?.label}:\n${c.text}`,
+      shape: "box", margin: 6, font: { size: 11, color: "#333" }, borderWidth: 1,
+      color: { background: "#fff8e6", border: "#e0a030", highlight: { background: "#ffefc2", border: "#c47f00" } } })),
+  ];
+  const visEdges = edges.map((e, i) => e.kind === "findingOf" ? {
+      id: i, from: e.source, to: e.target, dashes: [2, 4], title: "finding of this paper",
+      color: { color: "#d8c79a", highlight: "#c47f00" },
+    } : {
+      id: i, from: e.source, to: e.target, arrows: "to", width: 1 + Math.min(5, 1.5 * e.sentences.length),
+      label: `${STANCES[e.stance].label}${e.sentences.length > 1 ? ` (${e.sentences.length})` : ""}`,
+      title: `${byId.get(e.source)?.label} ${STANCES[e.stance].label} this finding in ${e.sentences.length} sentence(s)`,
+      color: { color: STANCES[e.stance].color, highlight: STANCES[e.stance].color },
+      font: { size: 10, color: STANCES[e.stance].color, strokeWidth: 3 },
+    });
+  return { visNodes, visEdges, edges, claims };
+}
+
+// A claim: its paper and every citing sentence about it, grouped by stance
+function showClaim(id) {
+  const { edges, claims } = claimView();
+  const c = claims.get(id);
+  if (!c) return;
+  const name = x => esc(graphData.nodes.find(k => k.id === x)?.label || x);
+  const about = edges.filter(e => e.kind === "statement" && e.target === id);
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:#fff8e6;color:#8a5a00">Claim (finding)</span>
+    <h3>${esc(c.text)}</h3>
+    ${kv("Finding of", `<a href="#" data-id="${esc(c.paper)}">${name(c.paper)}</a>`)}
+    ${Object.keys(STANCES).map(k => {
+      const es = about.filter(e => e.stance === k);
+      return es.length ? kv(`${STANCES[k].label[0].toUpperCase() + STANCES[k].label.slice(1)} it (${es.length} paper${es.length > 1 ? "s" : ""})`,
+        es.map(e => statementList(e)).join("")) : "";
+    }).join("")}
+    <p style="color:var(--muted);font-size:12px">From the citation statements: each citing sentence was typed with CiTO
+      and matched to this finding by the LLM. Only papers of this project can be matched.</p>`;
+  bindNodeLinks(el);
+}
+const statementList = e => `<div><a href="#" data-id="${esc(e.source)}">${esc(graphData.nodes.find(k => k.id === e.source)?.label || e.source)}</a><ul>${
+  e.sentences.map(c => `<li>${esc(c.text)} <span style="color:var(--muted)">(p. ${c.page})</span> ${citoBadges(c.cito)}${posLine(c.pos)}</li>`).join("")}</ul></div>`;
+
+function showStatement(e) {
+  const name = x => esc(graphData.nodes.find(k => k.id === x)?.label || x);
+  const c = claimView().claims.get(e.target);
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:${STANCES[e.stance].color};color:#fff">Citation statement: ${STANCES[e.stance].label}</span>
+    <h3><a href="#" data-id="${esc(e.source)}">${name(e.source)}</a></h3>
+    ${kv(`${STANCES[e.stance].label} the finding of <a href="#" data-id="${esc(c.paper)}">${name(c.paper)}</a>`, esc(c.text))}
+    ${kv("Citing sentences", `<ul>${e.sentences.map(s => `<li>${esc(s.text)} <span style="color:var(--muted)">(p. ${s.page})</span> ${citoBadges(s.cito)}${posLine(s.pos)}</li>`).join("")}</ul>`)}`;
+  bindNodeLinks(el);
+}
+
+// ---------- 3D layers: concepts (bottom), papers (middle), claims (top), stacked on the y axis ----------
+// Uses 3d-force-graph (three.js, MIT; static/vendor), loaded only when the view is opened. Each layer's nodes are
+// fixed to its height (fy), the force layout spreads them within the layer. The paper, role and search filters of
+// the 2D views apply.
+const LAYER_Y = { claim: 300, paper: 0, concept: -300 };
+let graph3d = null;
+const view3dOn = () => !document.getElementById("graph3d").hidden;
+
+function layerData() {
+  const byId = new Map(graphData.nodes.map(n => [n.id, n]));
+  const { nodes, edges } = visible();
+  const papers = nodes.filter(n => n.type === "paper" && n.in_kb), paperIds = new Set(papers.map(n => n.id));
+  const concepts = nodes.filter(n => SUPER_TYPES.has(n.type)), conceptIds = new Set(concepts.map(n => n.id));
+  const degree = {};
+  const links = [];
+  edges.forEach(e => {
+    if (conceptIds.has(e.source) && conceptIds.has(e.target)) {   // a relation between two concepts
+      links.push({ source: e.source, target: e.target, color: "#b8c0cc", width: 0.4, title: relName(e.relation) });
+      degree[e.source] = (degree[e.source] || 0) + 1; degree[e.target] = (degree[e.target] || 0) + 1;
+    } else if (e.relation === "cites" && paperIds.has(e.source) && paperIds.has(e.target)) {
+      links.push({ source: e.source, target: e.target, color: "#8fa0bf", width: 1, arrow: true, title: citeTitle(e) });
+    }
+  });
+  const cross = document.getElementById("crossLinks").checked;
+  if (cross) {   // a paper and the concepts of the relations it states
+    const seen = new Set();
+    graphData.edges.forEach(e => e.papers.forEach(p => [e.source, e.target].forEach(x => {
+      const key = p + "|" + x;
+      if (paperIds.has(p) && conceptIds.has(x) && !seen.has(key)) {
+        seen.add(key);
+        links.push({ source: p, target: x, color: "#dfe3ea", width: 0.2, cross: true, title: "concept of this paper" });
+      }
+    })));
+  }
+  const cv = claimView();
+  cv.edges.forEach(e => {
+    if (e.kind === "statement" && paperIds.has(e.source))
+      links.push({ source: e.source, target: e.target, color: STANCES[e.stance].color, width: 0.6 + 0.6 * e.sentences.length,
+                   arrow: true, statement: e, cross: true, title: `${STANCES[e.stance].label} (${e.sentences.length} sentence(s))` });
+    else if (e.kind === "findingOf" && cross && paperIds.has(e.target))
+      links.push({ source: e.source, target: e.target, color: "#ead9a8", width: 0.3, cross: true, title: "finding of this paper" });
+  });
+  const keep = new Set(links.flatMap(l => [l.source, l.target]));
+  const nodes3 = [
+    ...concepts.map(n => ({ id: n.id, name: `${LABELS[n.type] || n.type}: ${n.label}`, color: COLORS[n.type] || "#999",
+                            val: 1 + Math.min(6, (degree[n.id] || 0) / 2), fy: LAYER_Y.concept })),
+    ...papers.map(n => ({ id: n.id, name: `Paper: ${n.label}`, color: COLORS.paper, val: 10, fy: LAYER_Y.paper })),
+    ...[...cv.claims.values()].filter(c => keep.has(c.id) && paperIds.has(c.paper)).map(c => ({
+      id: c.id, name: `Finding: ${c.text}`, color: "#e0a030", val: 4, fy: LAYER_Y.claim, claim: true })),
+  ];
+  const ids = new Set(nodes3.map(n => n.id));
+  return { nodes: nodes3, links: links.filter(l => ids.has(l.source) && ids.has(l.target)) };
+}
+
+function loadScript(src) {
+  return new Promise((ok, fail) => {
+    const el = document.createElement("script");
+    el.src = src; el.onload = ok; el.onerror = () => fail(new Error("Could not load " + src));
+    document.head.appendChild(el);
+  });
+}
+
+async function draw3d() {
+  const box = document.getElementById("graph3d");
+  if (!window.ForceGraph3D) await loadScript("/static/vendor/3d-force-graph.min.js");
+  const data = layerData();
+  if (!graph3d) {
+    graph3d = ForceGraph3D()(box)
+      .backgroundColor("#f7f8fb")
+      .warmupTicks(200).cooldownTime(4000)   // lay out before the first frame, then settle for 4 s
+      .nodeLabel(n => esc(n.name)).nodeColor("color").nodeVal("val").nodeOpacity(0.95).nodeResolution(12)
+      .linkColor("color").linkWidth("width").linkOpacity(0.7).linkLabel(l => esc(l.title || ""))
+      .linkDirectionalArrowLength(l => l.arrow ? 3.5 : 0).linkDirectionalArrowRelPos(1)
+      .onNodeClick(n => {
+        n.claim ? showClaim(n.id) : showDetail(n.id);
+        const d = 1 + 120 / Math.hypot(n.x, n.y, n.z || 1);   // move the camera towards the node
+        graph3d.cameraPosition({ x: n.x * d, y: n.y * d, z: (n.z || 1) * d }, n, 800);
+      })
+      .onLinkClick(l => { if (l.statement) showStatement(l.statement); })
+      .onEngineStop(() => { if (!graph3d.fitted) { graph3d.fitted = true;
+        graph3d.cameraPosition({ x: 0, y: 350, z: 1400 }, { x: 0, y: 0, z: 0 });   // from the side, a little from above
+        graph3d.zoomToFit(600, 30); } });
+    // spread each layer out: strong repulsion, and links between layers pull only weakly
+    graph3d.d3Force("charge").strength(n => n.fy === LAYER_Y.concept ? -70 : -600);   // the few papers / claims need more room
+    graph3d.d3Force("link").strength(l => l.cross ? 0.01 : 0.3);
+    new ResizeObserver(() => graph3d.width(box.clientWidth).height(box.clientHeight)).observe(box);
+  }
+  graph3d.fitted = false;   // fit the camera to the new layout once it has settled
+  graph3d.width(box.clientWidth).height(box.clientHeight).graphData(data);
+  document.getElementById("stats").textContent =
+    `3D: ${data.nodes.filter(n => n.fy === LAYER_Y.concept).length} concepts · ${data.nodes.filter(n => n.fy === LAYER_Y.paper).length} papers · ${data.nodes.filter(n => n.claim).length} claims · ${data.links.length} links`;
+}
+
+function toggle3d() {
+  const on = !view3dOn();
+  ["graph3d", "legend3d"].forEach(id => document.getElementById(id).hidden = !on);
+  ["legend", "freezeBox"].forEach(id => document.getElementById(id).style.visibility = on ? "hidden" : "");
+  document.getElementById("view3dBtn").textContent = on ? "◻ Back to 2D" : "🧊 3D layers";
+  if (on) draw3d().catch(e => { alert(e.message); toggle3d(); });
+  else { if (graph3d) graph3d.pauseAnimation(); draw(); }
+  if (on && graph3d) graph3d.resumeAnimation();
+}
+document.getElementById("view3dBtn").onclick = toggle3d;
+document.getElementById("crossLinks").onchange = () => draw3d();
+
+function draw() {
+  renderPaperList();
+  if (view3dOn()) return draw3d();
+  const { visNodes, visEdges, edges } = claimLevel() ? claimView() : superLevel() ? superView() : conceptView();
   shownEdges = edges;  // vis edge ids are indexes into this array
   nodesDS = new vis.DataSet(visNodes); edgesDS = new vis.DataSet(visEdges);
+  // paper boxes are large: more room between them in the supernode view
+  const forces = superLevel() || claimLevel() ? { gravitationalConstant: -300, springLength: 280, avoidOverlap: 1 }
+                              : { gravitationalConstant: -60, springLength: 110, avoidOverlap: 0 };
   if (!network) {
     network = new vis.Network(document.getElementById("graph"), { nodes: nodesDS, edges: edgesDS }, {
-      physics: { solver: "forceAtlas2Based", forceAtlas2Based: { gravitationalConstant: -60, springLength: 110 },
+      physics: { solver: "forceAtlas2Based", forceAtlas2Based: forces,
                  stabilization: { iterations: 200 } },
       layout: { randomSeed: 7 },  // the same graph gets the same layout
       interaction: { hover: true, tooltipDelay: 150 },
@@ -794,14 +1194,25 @@ function draw() {
     // "Freeze layout": compute the layout once, then switch the simulation off
     network.on("stabilizationIterationsDone", () => { if (frozen()) network.setOptions({ physics: { enabled: false } }); });
     network.on("click", p => {
-      if (p.nodes.length) showDetail(p.nodes[0]);
-      else if (p.edges.length) showEdge(shownEdges[p.edges[0]]);
+      if (p.nodes.length) String(p.nodes[0]).startsWith("claim|") ? showClaim(p.nodes[0]) : showDetail(p.nodes[0]);
+      else if (p.edges.length) {
+        const e = shownEdges[p.edges[0]];
+        e.kind === "statement" ? showStatement(e) : e.kind === "findingOf" ? showDetail(e.target) : e.kind ? showSuperEdge(e) : showEdge(e);
+      }
+    });
+    network.on("doubleClick", p => {   // supernode view: open or close a paper
+      const n = p.nodes.length && graphData.nodes.find(x => x.id === p.nodes[0]);
+      if (!superLevel() || !n || n.type !== "paper" || !n.in_kb) return;
+      expanded.has(n.id) ? expanded.delete(n.id) : expanded.add(n.id);
+      draw();
     });
   } else {
-    network.setOptions({ physics: { enabled: true } });  // lay out the new data, frozen again afterwards
+    network.setOptions({ physics: { enabled: true, forceAtlas2Based: forces } });  // lay out the new data, frozen again afterwards
     network.setData({ nodes: nodesDS, edges: edgesDS });
   }
-  document.getElementById("stats").textContent = `${visNodes.length} nodes · ${visEdges.length} edges`;
+  document.getElementById("stats").textContent = claimLevel() && !visNodes.length
+    ? "no claims yet: a finding appears when a paper of this project cites another paper of it about that finding"
+    : `${visNodes.length} nodes · ${visEdges.length} edges`;
 }
 
 const frozen = () => document.getElementById("freeze").checked;
@@ -840,6 +1251,8 @@ async function showDetail(id) {
       <h3>${esc(m.title)}</h3>
       <div style="color:var(--muted)">${esc(m.authors.map(a => a.name).join(", "))}</div>
       <div style="color:var(--muted)">${esc([m.venue, m.year].filter(Boolean).join(" · "))}</div>
+      <div>${m.fabio_type ? `<span class="badge" title="FaBiO: fabio:${esc(m.fabio_type)}">${esc(FABIO_LABELS[m.fabio_type] || m.fabio_type)}</span>` : ""}
+        ${m.version ? `<span class="badge" title="This PDF: ${esc(m.version.identifier || "")}">${esc(m.version.label)}</span>` : ""}</div>
       <div class="kv" style="display:flex;gap:24px">
         <div><div class="k">Citations</div><div class="big">${c.citation_count ?? "–"}</div></div>
         ${c.influential_citation_count != null ? `<div><div class="k">Influential</div><div class="big">${c.influential_citation_count}</div></div>` : ""}
@@ -848,6 +1261,7 @@ async function showDetail(id) {
       <div class="k" style="font-size:11px;color:var(--muted)">Metadata source: ${esc(m.meta_source || c.source)}${c.url ? ` · <a href="${esc(c.url)}" target="_blank">link</a>` : ""}</div>
       ${kv("DOI", m.doi ? `<a href="https://doi.org/${esc(m.doi)}" target="_blank">${esc(m.doi)}</a>` : "")}
       ${kv("Summary", esc(m.summary))}
+      ${rolesBlock(m.roles)}
       ${kv("Problem", esc(m.problem))}
       ${kv("Field", esc(m.research_field))}
       ${kv("Keywords", m.keywords.map(k => `<span class="tag">${esc(k)}</span>`).join(""))}
@@ -858,6 +1272,7 @@ async function showDetail(id) {
       ${list("Key findings", m.key_findings)}
       ${list("Limitations", m.limitations)}
       ${kv("Abstract", `<details><summary>show</summary>${esc(m.abstract)}</details>`)}
+      ${outlineBlock(p)}
       ${referencesBlock(m.references)}
       <div class="kv"><div class="k">File: ${esc(p.file_name)} · added ${esc(p.added_at)}</div></div>
       <button id="openPdf">Open PDF</button> <button id="reproc" title="Process this paper again with the current extraction">Reprocess</button>
@@ -887,12 +1302,16 @@ async function showDetail(id) {
     let extra = Object.entries(SHOW).filter(([k]) => n[k] != null && n[k] !== "")
       .map(([k, label]) => kv(label, esc(n[k]))).join("")
       + (n.percentile != null ? kv("Rank in its field and year", `top ${Math.max(0.1, 100 - 100 * n.percentile).toFixed(1)}%`) : "")
-      + ontologyBlock(n.ontology);
+      + (n.background?.iri ? kv("Background class", `${n.background.relation === "same" ? "is" : "a kind of"} <a href="${esc(n.background.url || n.background.iri)}" target="_blank" title="${esc(n.background.iri)}">${esc(n.background.source)}: ${esc(n.background.label)}</a>
+          <span style="color:var(--muted)">(${n.background.how === "name" ? "by name" : "judged by the LLM"}; from your questions)</span>`) : "");
     if (n.type === "paper") {
       const badge = refBadge(n);
       extra = (badge ? `<span class="badge ${badge === "classic" ? "classic" : "must"}">${refMark(n)} ${badge}</span>` : "")
         + (n.kb_citers ? `<span class="badge core">cited by ${n.kb_citers} paper(s) here</span>` : "") + extra
-        + list("Why it matters", n.reasons);
+        + list("Why it matters", n.reasons)
+        + (n.ref_notes && Object.keys(n.ref_notes).length ? `<div class="kv"><div class="k">Cited by papers here</div><ul>${
+            Object.entries(n.ref_notes).sort(([, a], [, b]) => (b.in_text ?? -1) - (a.in_text ?? -1)).map(([p, v]) =>
+              `<li><a href="#" data-id="${esc(p)}">${name(p)}</a>${v.in_text != null ? ` · ${v.in_text}× in the text` : ""} ${citoBadges(v.cito)}</li>`).join("")}</ul></div>` : "");
     }
     if (n.summaries) extra += methodSummaries(n);
     el.innerHTML = `
@@ -907,13 +1326,71 @@ async function showDetail(id) {
   }
 }
 
-// Ontology alignment (ontology.py): primary term, exact matches in other ontologies, close matches
-function ontologyBlock(o) {
-  if (!o) return "";
-  const term = t => `<a href="${esc(t.url)}" target="_blank" title="${esc(t.iri)}">${esc(t.id)}</a> ${esc(t.label)} <span style="color:var(--muted)">(${esc(t.ontology)})</span>`;
-  return (o.primary ? kv("Ontology term", term(o.primary) + (o.primary.how === "LLM" ? ' <span style="color:var(--muted)">· confirmed by the LLM</span>' : "")) : "")
-    + (o.xrefs && o.xrefs.length ? kv("Same term in", o.xrefs.map(term).join("<br>")) : "")
-    + (o.close && o.close.length ? kv("Close term (not the same)", o.close.map(term).join("<br>")) : "");
+// How a paper uses a work it cites (citations.py): in-text citation count and citing sentences (C4O), citation
+// types (CiTO). Stored on the cited node per citing paper (ref_notes).
+const CITO_LABELS = {
+  usesMethodIn: "uses its method", usesDataFrom: "uses its data", usesConclusionsFrom: "builds on its findings",
+  extends: "extends it", citesAsEvidence: "as evidence", confirms: "confirms it", disagreesWith: "disagrees with it",
+  critiques: "critiques it", discusses: "discusses it", obtainsBackgroundFrom: "background",
+  citesAsRelated: "related work", citesAsRecommendedReading: "further reading",
+};
+// Where a sentence is in its paper (structure.py): section with its rhetorical role (DEO), paragraph and sentence
+// number (DoCO), or a figure / table caption; independent of the page layout of this PDF version
+const posLine = (pos, page) => pos ? `<div class="pos" title="${esc((pos.path || []).join(" > "))}">📍 ${esc(pos.label)}${
+    page != null ? ` · p. ${page + 1}` : ""}</div>` : "";
+const FABIO_LABELS = { JournalArticle: "Journal article", ConferencePaper: "Conference paper", Preprint: "Preprint",
+  ReviewArticle: "Review article", BookChapter: "Book chapter", Book: "Book", Thesis: "Thesis", Dataset: "Dataset",
+  TechnicalReport: "Technical report", Article: "Article" };
+const MITO = { explicit: "names it", implicit: "refers to it without naming it" };
+function outlineBlock(p) {
+  if (!p.outline || !p.outline.length) return "";
+  const roleNames = { "doco:Abstract": "Abstract", "doco:FrontMatter": "", "doco:Bibliography": "References",
+                      "doco:Appendix": "Appendix", "doco:BackMatter": "" };
+  const role = r => r in roleNames ? roleNames[r] : r.replace(/^deo:/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
+  const seg = p.segments;   // segments.py: approaches and roles of each section, skipped or unneeded
+  const segTags = s => {
+    const units = seg?.sections?.[s.n];
+    if (!units) return "";
+    if (units.every(u => u.how === "skip")) return `<span class="badge" style="opacity:.55" title="Not used for concepts (references, acknowledgements, author information ...)">skipped</span>`;
+    if (units.every(u => u.how === "unneeded")) return `<span class="badge" style="opacity:.55" title="No approach needs it (judged from the title: proofs, instrument lists ...); the extraction does not read it when the model gets text">not needed</span>`;
+    const u = units[0];
+    return [...u.roles.map(r => r === "all" ? "all roles" : r).map(t =>
+      `<span class="badge" style="background:${u.how === "llm" ? "#fff3d6" : "#e8f4ec"}" title="${u.how === "llm" ? "role from the LLM" : "role from the rhetorical role"}">${esc(t)}</span>`),
+      ...u.approaches.map(a => `<span class="badge" style="background:#e6eefc" title="approach (from the LLM)">${esc(a)}</span>`)].join(" ");
+  };
+  const rows = p.outline.map(s => {
+    const tags = s.roles.map(role).filter(Boolean).filter(t => t.toLowerCase() !== s.title.toLowerCase());
+    return `<li style="margin-left:${(s.level - 1) * 14}px">${esc((s.number + " " + s.title).trim())}${s.unheaded ? ' <span style="color:var(--muted)">(no heading)</span>' : ""}
+      ${tags.map(t => `<span class="badge" title="DEO rhetorical role">${esc(t)}</span>`).join(" ")}
+      <span style="color:var(--muted);font-size:11px">p. ${s.page + 1} · ${s.paragraphs} ¶</span> ${segTags(s)}</li>`;
+  }).join("");
+  const offers = seg ? Object.entries(seg.approaches || {}).map(([a, rs]) => `<b>${esc(a)}</b>: ${rs.map(esc).join(", ")}`).join("; ") : "";
+  const segHead = seg && seg.complete ? `<div style="font-size:12px;margin:4px 0">Roles of this paper: ${seg.roles.map(r => `<b>${esc(r)}</b>`).join(", ") || "-"}
+      <br>What it offers each approach: ${offers || "-"}<br><span style="color:var(--muted)">Green: role from the
+      rhetorical role; yellow: role from the LLM; blue: approach. Judged from titles, abstracts and introductions;
+      what a section contains is found by the concept extraction.</span></div>` : "";
+  const figs = (p.figures || []).map(f => `${esc(f.label)} (p. ${f.page + 1})`).join(", ");
+  return `<div class="kv"><details><summary class="k">Structure: ${p.outline.length} sections${p.figures?.length ? `, ${p.figures.length} figures / tables` : ""} (DoCO / DEO)${seg?.complete ? ", approaches and roles of its sections" : ""}</summary>${segHead}
+    <ul style="list-style:none;padding-left:0">${rows}</ul>${figs ? `<div style="font-size:12px;color:var(--muted)">${figs}</div>` : ""}</details></div>`;
+}
+const citeNote = (src, tgt) => graphData.nodes.find(n => n.id === tgt)?.ref_notes?.[src];
+const citoBadges = types => (types || []).map(t =>
+  `<span class="badge" title="cito:${esc(t)}">${esc(CITO_LABELS[t] || t)}</span>`).join(" ");
+const citeWidth = n => n == null ? 1 : 1 + Math.min(7, 2 * Math.log2(1 + n));   // 1x: 3, 3x: 5, 15x: 8
+function citeBlock(src, tgt) {
+  const note = citeNote(src, tgt);
+  if (!note) return "";
+  return kv("Cited in the text", note.in_text == null
+      ? `<span style="color:var(--muted)">unknown (the reference could not be matched in the PDF)</span>` : `${note.in_text}×`)
+    + kv("Why (CiTO)", citoBadges(note.cito))
+    + (note.contexts?.length ? (() => {
+        // every citing sentence is stored; the most telling ones (best) first, the rest behind "show all"
+        const li = c => `<li>${esc(c.text)} <span style="color:var(--muted)">(p. ${c.page})</span> ${citoBadges(c.cito)}${posLine(c.pos)}${
+          c.claim ? `<div class="pos" title="The cited paper's finding this sentence is about">↳ its finding: ${esc(c.claim.text)}</div>` : ""}</li>`;
+        const best = note.contexts.filter(c => c.best !== false), rest = note.contexts.filter(c => c.best === false);
+        return `<div class="kv"><div class="k">Citing sentences (${note.contexts.length})</div><ul>${best.map(li).join("")}</ul>${
+          rest.length ? `<details><summary style="font-size:12px;cursor:pointer">show all ${note.contexts.length}</summary><ul>${rest.map(li).join("")}</ul></details>` : ""}</div>`;
+      })() : "");
 }
 
 async function aliasesLine(n) {
@@ -932,6 +1409,14 @@ function entitiesBlock(m) {
     return items.length ? kv(LABELS[t], items.map(e =>
       `<a href="#" class="tag" data-id="${esc(t + ":" + normTitle(e.name))}" title="${esc(e.description || "")}">${esc(e.name)}</a>`).join("")) : "";
   }).join("");
+}
+
+// The roles a paper plays (one or more), each with its reason and the sentence that shows it
+function rolesBlock(roles) {
+  if (!roles || !roles.length)
+    return kv("Roles", `<span style="color:var(--muted)">not extracted yet: click Reprocess</span>`);
+  return kv("Roles", roles.map(r => `<div style="margin:4px 0"><span class="badge core">${esc(ROLE_LABELS[r.role] || r.role)}</span> ${esc(r.reason)}
+    ${r.evidence ? `<div class="mention" style="cursor:default">“${esc(r.evidence)}”<div class="src">p. ${esc(r.page)}</div></div>` : ""}</div>`).join(""));
 }
 
 function referencesBlock(refs) {
@@ -976,28 +1461,54 @@ function showMethodology() {
 async function showEdge(e) {
   const name = x => esc(graphData.nodes.find(k => k.id === x)?.label || x);
   const el = showTab("detail");
+  const stated = `<div class="kv"><div class="k">Stated by</div><ul>${e.papers.map(p =>
+    `<li><a href="#" data-id="${esc(p)}">${name(p)}</a></li>`).join("")}</ul></div>`;
+  // the cited works the relation rests on; none = the stating paper's own claim
+  const refs = e.references && e.references.length
+    ? `<div class="kv"><div class="k">Rests on the cited work</div><ul>${e.references.map(r =>
+        `<li><a href="#" data-id="${esc(r.reference)}">${name(r.reference)}</a> <span style="color:var(--muted)">(cited by ${name(r.paper)})</span></li>`).join("")}</ul></div>`
+    : kv("Rests on the cited work", `<span style="color:var(--muted)">none: the stating paper's own claim</span>`);
   el.innerHTML = `<span class="tag">Relation</span>
     <h3>${name(e.source)} → ${esc(relName(e.relation))} → ${name(e.target)}</h3>
+    ${e.relation === "cites" ? citeBlock(e.source, e.target) : ""}${stated}${refs}
     ${await mentionsBlock(`${e.source}|${e.relation}|${e.target}`)}`;
+  bindNodeLinks(el);
   bindMentions(el);
 }
 
-async function showCommunities() {
+// Edge between two supernodes: the citation and the relations that rest on it, or the shared concepts and their weights
+function showSuperEdge(e) {
+  const node = x => graphData.nodes.find(k => k.id === x);
+  const name = x => esc(node(x)?.label || x);
+  const link = x => `<a href="#" data-id="${esc(x)}">${name(x)}</a>`;
   const el = showTab("detail");
-  const comms = await (await fetch("/api/communities")).json();
-  const label = id => graphData.nodes.find(n => n.id === id)?.label || id;
-  el.innerHTML = `<span class="tag" style="background:#5a6f8f;color:#fff">Topics</span>
-    <h3>Topic communities of the graph (${comms.length})</h3>
-    <p class="empty" style="font-size:12px">Groups of closely connected entities (Louvain algorithm); each summary is
-      written by the LLM from the entities and relations in the group.</p>
-    ${comms.map(c => `<div class="msum" style="border-color:#5a6f8f;background:#f3f5f9">
-        <b>${esc(c.title)}</b>
-        ${c.summary ? `<div>${esc(c.summary)}</div>` : `<div class="p">(summary not written yet; added on the next update)</div>`}
-        <div class="p">${c.members.length} entities: ${c.members.slice(0, 12).map(m => `<a href="#" data-id="${esc(m)}">${esc(label(m))}</a>`).join(", ")}${c.members.length > 12 ? " …" : ""}</div>
-        <button data-c="${c.id}" style="margin-top:4px">Show in graph</button></div>`).join("") || "<p class='empty'>None yet.</p>"}`;
+  if (e.kind === "coupling") {
+    const { refDf, n } = superView();
+    el.innerHTML = `<span class="tag">Shared references</span>
+      <h3>${name(e.source)} ↔ ${name(e.target)}</h3>
+      <p style="color:var(--muted);font-size:13px">Both papers cite these works (bibliographic coupling). Weight
+        ${e.weight.toFixed(2)} = sum of log(${n} papers / papers here that cite the work): a work counts more the
+        fewer papers cite it.</p>
+      <div class="kv"><div class="k">Both papers cite</div><ul>${e.shared.map(r =>
+        `<li>${link(r)} <span style="color:var(--muted)">(cited by ${refDf[r]} papers here, ${Math.log(n / refDf[r]).toFixed(2)})</span></li>`).join("")}</ul></div>`;
+  } else if (e.kind === "shares") {
+    const { df, n } = superView();
+    el.innerHTML = `<span class="tag">Topic similarity (shared concepts)</span>
+      <h3>${name(e.source)} ↔ ${name(e.target)}</h3>
+      <p style="color:var(--muted);font-size:13px">Weight ${e.weight.toFixed(2)} = sum of log(${n} papers / papers that have the concept):
+        a concept counts more the fewer papers have it.</p>
+      <div class="kv"><div class="k">Both papers have</div><ul>${e.shared.map(c =>
+        `<li>${link(c)} <span style="color:var(--muted)">(${esc(LABELS[node(c)?.type] || "")}, in ${df[c]} papers, ${Math.log(n / df[c]).toFixed(2)})</span></li>`).join("")}</ul></div>`;
+  } else {
+    const rels = e.behind.map((r, i) => `<li><a href="#" data-rel="${i}">${name(r.source)} → ${esc(relName(r.relation))} → ${name(r.target)}</a></li>`).join("");
+    el.innerHTML = `<span class="tag">Citation</span>
+      <h3>${link(e.source)} → cites → ${link(e.target)}</h3>
+      ${citeBlock(e.source, e.target)}
+      <div class="kv"><div class="k">Relations of the citing paper that rest on the cited work</div>${rels ? `<ul>${rels}</ul>`
+        : `<span style="color:var(--muted)">none recorded: the reference list shows the citation, not what it is used for</span>`}</div>`;
+    el.querySelectorAll("a[data-rel]").forEach(a => a.onclick = ev => { ev.preventDefault(); showEdge(e.behind[+a.dataset.rel]); });
+  }
   bindNodeLinks(el);
-  el.querySelectorAll("button[data-c]").forEach(b => b.onclick = () =>
-    highlightSubgraph(comms.find(c => String(c.id) === b.dataset.c).members));
 }
 
 function showMerges(merges) {
@@ -1015,7 +1526,10 @@ function showTab(name) {
   document.getElementById("tabDetail").classList.toggle("on", name === "detail");
   document.getElementById("tabFind").classList.toggle("on", name === "find");
   document.getElementById("tabPapers").classList.toggle("on", name === "papers");
+  document.getElementById("tabApproaches").classList.toggle("on", name === "approaches");
   document.getElementById("detail").hidden = name !== "detail";
+  document.getElementById("approachPane").hidden = name !== "approaches";
+  if (name === "approaches") renderApproaches();
   document.getElementById("findPane").hidden = name !== "find";
   document.getElementById("papersPane").hidden = name !== "papers";
   if (name === "find") document.getElementById("findInput").focus();
@@ -1025,6 +1539,39 @@ function showTab(name) {
 document.getElementById("tabDetail").onclick = () => showTab("detail");
 document.getElementById("tabFind").onclick = () => showTab("find");
 document.getElementById("tabPapers").onclick = () => showTab("papers");
+document.getElementById("tabApproaches").onclick = () => showTab("approaches");
+
+// ---------- Approaches: approach x role table and algorithm pool (segments.matrix) ----------
+const ROLE_HEAD = { method: "usable methods", benchmark: "usable datasets / benchmarks", theory: "theory",
+                    problem: "problem evidence", review: "reviews" };
+async function renderApproaches() {
+  const pane = document.getElementById("approachPane");
+  pane.innerHTML = "<p class='empty'>Loading...</p>";
+  let m;
+  try { m = await (await fetch("/api/approaches")).json(); }
+  catch (e) { pane.innerHTML = `<p class="empty">Not loaded: ${esc(errText(e))}</p>`; return; }
+  if (!m.approaches.length) {
+    pane.innerHTML = `<p class="empty">No approaches yet. They are found from the introductions of the papers
+      (one LLM request per group of up to 15 papers) after papers are processed and on start.</p>`;
+    return;
+  }
+  const paperLinks = ps => ps.map(p => `<a href="#" data-node="${esc(p.id)}" title="${esc(p.title)}">${esc(p.title.length > 60 ? p.title.slice(0, 58) + "…" : p.title)}</a>`).join("<br>") || "<span style='color:var(--muted)'>–</span>";
+  const pool = (xs, kind) => xs.length ? `<div style="margin-top:4px"><b>${kind}</b>: ` + xs.slice(0, 25).map(x =>
+    `<a href="#" data-node="${esc(x.id)}" title="mentioned in ${x.papers} section(s) of this approach">${esc(x.label)}</a>`).join(", ") +
+    (xs.length > 25 ? ` <span style="color:var(--muted)">+${xs.length - 25} more</span>` : "") + "</div>" : "";
+  pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">The ways of solving the project's research
+    problem, found from the introductions. Per approach: which papers offer what (a paper can serve several approaches),
+    and the algorithm pool: the methods, datasets and metrics mentioned in the sections about it.</p>` +
+    m.approaches.map(a => `<div class="kv" style="margin-bottom:12px"><div class="k" style="font-size:14px">${esc(a.name)}</div>
+      <div style="font-size:12px;margin-bottom:4px">${esc(a.description)}</div>
+      <table style="font-size:12px;border-collapse:collapse;width:100%">${m.roles.map(r =>
+        `<tr><td style="vertical-align:top;padding:2px 6px 2px 0;white-space:nowrap;color:var(--muted)">${ROLE_HEAD[r] || r}</td>
+         <td style="padding:2px 0">${paperLinks(a.papers[r])}</td></tr>`).join("")}</table>
+      <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div></div>`).join("");
+  pane.querySelectorAll("a[data-node]").forEach(el => el.onclick = e => {
+    e.preventDefault(); showTab("detail"); showDetail(el.dataset.node);
+  });
+}
 
 // ---------- Find papers for a task (discover.py) ----------
 const paperResults = document.getElementById("paperResults"), taskInput = document.getElementById("taskInput");
@@ -1063,8 +1610,8 @@ function renderPapers() {
   const st = paperState;
   if (!st.results) {
     paperResults.innerHTML = `<p class="empty">Describe a research task or question (e.g. "LLM agents for transition
-      state search"). <b>Search</b> lists the papers that match in Semantic Scholar, OpenAlex, arXiv and recent journal
-      articles (Crossref), ranked by meaning. <b>★ Key papers</b> picks the 5-10 papers to read first and says what
+      state search"). <b>Search</b> lists the papers that match in Semantic Scholar, OpenAlex (by words and by meaning), arXiv and
+      recent journal articles (Crossref), ranked by meaning. <b>★ Key papers</b> picks the 5-10 papers to read first and says what
       role each plays (foundational, state of the art, benchmark, survey, recent advance).
       Tick papers to download their free PDFs into this project; important papers without a free PDF are marked
       for manual download.</p>${manualBlock()}`;
@@ -1134,7 +1681,7 @@ async function searchPapers() {
   }, 1000);
   try {
     const yf = document.getElementById("yearFrom").value;
-    const r = await jsonPost("/api/discover", { task, year_from: yf ? +yf : null });
+    const r = await jsonPost("/api/discover", { task, year_from: yf ? +yf : null, question_id: useTemplate() });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     const data = await r.json();
     await loadManual();
@@ -1161,7 +1708,7 @@ async function keyPapers() {
   const tick = setInterval(show, 1000);
   try {
     const yf = document.getElementById("yearFrom").value;
-    const r = await jsonPost("/api/discover/key", { task, year_from: yf ? +yf : null });
+    const r = await jsonPost("/api/discover/key", { task, year_from: yf ? +yf : null, question_id: useTemplate() });
     if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
     const reader = r.body.getReader(), decoder = new TextDecoder();
     let buffer = "", done = null;
@@ -1214,6 +1761,129 @@ async function downloadSelected() {
 }
 
 document.getElementById("taskBtn").onclick = searchPapers;
+
+// ---------- Question template (question.py): slots linked to ontology terms ----------
+let qState = null;   // {id, template, checks, library, queries}
+const qPanel = document.getElementById("qPanel");
+const SLOT_LABELS = { object_of_interest: "Object of interest", property: "Property / outcome", matrix: "Matrix / setting",
+                      factor: "Factor (independent)", method: "Method" };
+const Q_TYPES = ["effect", "mechanism", "comparison", "method", "prediction", "dataset", "overview", "other"];
+const Q_DOMAINS = ["chemistry", "materials", "physics", "engineering", "energy", "life sciences", "medicine",
+                   "earth and environment", "computer science and AI", "mathematics and statistics", "social sciences", "other"];
+const useTemplate = () => qState && document.getElementById("qUse")?.checked ? qState.id : null;
+
+async function structureQuestion() {
+  const text = taskInput.value.trim();
+  if (!text) return;
+  const btn = document.getElementById("qBtn");
+  btn.disabled = true;
+  qPanel.innerHTML = '<p class="empty">Filling the template (1 LLM request) and looking up ontology terms...</p>';
+  try {
+    const r = await jsonPost("/api/question", { text });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    qState = await r.json();
+    renderQuestion();
+  } catch (e) {
+    qPanel.innerHTML = `<div class="notice">Template not filled: ${esc(errText(e))}</div>`;
+  } finally { btn.disabled = false; }
+}
+
+function renderQuestion() {
+  const t = qState.template, lib = qState.library || {};
+  const opt = (values, cur) => values.map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
+  const link = g => `<a href="${esc(g.url)}" target="_blank" title="${esc(g.iri)}">${esc(g.source)}: ${esc(g.label)}</a>`;
+  const rows = Object.entries(SLOT_LABELS).map(([s, label]) => {
+    const slot = t[s] || { term: "", synonyms: [] };
+    const g = slot.ground, parts = slot.parts || [];
+    const linked = g ? link(g) : parts.length ? "parts: " + parts.map(link).join(", ")
+      : slot.term ? '<span style="color:var(--muted)">text only</span>' : "";
+    const mine = (lib[s] || []).map(n => `<a href="#" data-id="${esc(n.id)}">${esc(n.label)}</a>`).join(", ");
+    return `<tr><td style="width:24%"><b>${label}</b></td>
+      <td><input type="text" data-slot="${s}" value="${esc(slot.term)}" placeholder="(none)">
+        <input type="text" data-syn="${s}" value="${esc((slot.synonyms || []).join("; "))}" placeholder="other names, separated by ;" style="margin-top:2px">
+        <div class="names">${linked}${slot.names?.length ? ` · searched as: ${esc(slot.names.join(" | "))}` : ""}</div>
+        ${mine ? `<div class="names">in your library: ${mine}</div>` : ""}</td></tr>`;
+  }).join("");
+  const conds = (t.conditions || []).map(c => `${esc(c.quantity)} ${esc(c.comparator)} ${esc((c.forms || []).join(" = "))}${c.unit_iri ? "" : " (unit not recognised)"}`).join("; ");
+  const checks = (qState.checks || []).map(c => `<li><b>${esc(c.severity)}</b> ${esc(c.focus)}: ${esc(c.message)}</li>`).join("");
+  qPanel.innerHTML = `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px">
+      <b>Question template</b>
+      <select id="qType" title="Question type">${opt(Q_TYPES, t.question_type)}</select>
+      <select id="qDomain" title="Domain: decides which ontologies are asked first">${opt(Q_DOMAINS, t.domain)}</select>
+      <label title="Search and Key papers also use the template's boolean queries and names"><input type="checkbox" id="qUse" checked> use for Search / Key papers</label>
+    </div>
+    <table>${rows}
+      <tr><td><b>Relation</b></td><td>factor <select id="qPred">${opt(["affects", "correlates", "improves", "predicts", "compares", "none"], t.relation?.predicate)}</select>
+        property, polarity <select id="qPol">${opt(["positive", "negative", "non-linear", "no effect", "unknown"], t.relation?.polarity)}</select></td></tr>
+      ${conds ? `<tr><td><b>Conditions</b></td><td>${conds}</td></tr>` : ""}
+    </table>
+    ${checks ? `<details><summary>Checks (SHACL): ${qState.checks.length}</summary><ul>${checks}</ul></details>` : ""}
+    ${qAsks(t)}
+    <div id="qBackground" class="names"></div>
+    <details><summary>Queries from the template</summary><ul>${(qState.queries?.boolean || []).map(b => `<li><code>${esc(b)}</code></li>`).join("")}</ul></details>
+    <div style="margin-top:4px"><button id="qUpdate" title="Look up the corrected terms again">Update links</button>
+      <a href="/api/question/${qState.id}/ttl" title="This question as a small knowledge graph (Turtle: I-ADOPT, RO, SKOS, QUDT)">⬇ RDF</a>
+      <a href="#" id="qClose" style="margin-left:8px">close</a></div>`;
+  bindNodeLinks(qPanel);
+  qPanel.querySelectorAll("a[data-meaning]").forEach(a => a.onclick = ev => {  // pick a precise meaning
+    ev.preventDefault();
+    qPanel.querySelector(`input[data-slot="${a.dataset.slot}"]`).value = a.dataset.meaning;
+    updateQuestion();
+  });
+  showBackground();
+  document.getElementById("qUpdate").onclick = updateQuestion;
+  document.getElementById("qClose").onclick = ev => { ev.preventDefault(); qState = null; qPanel.innerHTML = ""; };
+}
+
+// Concepts the template could not settle: vague (several meanings) or in no ontology - the user picks one
+function qAsks(t) {
+  const asks = Object.entries(SLOT_LABELS).filter(([s]) => t[s]?.ask).map(([s, label]) => {
+    const a = t[s].ask;
+    const why = a.reason === "vague" ? `"${esc(t[s].term)}" can mean different things here. Which one?`
+      : `"${esc(t[s].term)}" is in no ontology. A more standard term?`;
+    return `<li><b>${label}</b>: ${why} ${a.meanings.map(m =>
+      `<a href="#" data-slot="${s}" data-meaning="${esc(m)}">${esc(m)}</a>`).join(" · ")}</li>`;
+  }).join("");
+  const anchors = Object.entries(SLOT_LABELS).filter(([s]) => t[s]?.anchor).map(([s]) =>
+    `${esc(t[s].term)} → a kind of <a href="${esc(t[s].anchor.url)}" target="_blank">${esc(t[s].anchor.source)}: ${esc(t[s].anchor.label)}</a>`).join("; ");
+  return (asks ? `<div class="notice" style="margin:4px 0"><ul style="margin:0;padding-left:16px">${asks}</ul></div>` : "")
+    + (anchors ? `<div class="names">Anchored through broader terms: ${anchors}</div>` : "")
+    + (t.clarify_error ? `<div class="names">Concepts not clarified (${esc(t.clarify_error)}); press Update links to try again</div>` : "");
+}
+
+// The project's background classes: the ontology classes of all its questions, and how many entities each has
+async function showBackground() {
+  try {
+    const b = await (await fetch("/api/background")).json();
+    const el = document.getElementById("qBackground");
+    if (!el || !b.classes.length) return;
+    el.innerHTML = `Background classes of this project (from all its questions, version ${esc(b.version)}): ` +
+      b.classes.map(c => `<a href="${esc(c.url || c.iri)}" target="_blank" title="${esc(c.source)}, ${esc(c.core)}">${esc(c.label)}</a> (${c.entities})`).join(", ");
+  } catch {}
+}
+
+async function updateQuestion() {
+  const t = qState.template;
+  qPanel.querySelectorAll("input[data-slot]").forEach(inp => {
+    const s = inp.dataset.slot;
+    t[s] = t[s] || { term: "", synonyms: [] };
+    t[s].term = inp.value.trim();
+    t[s].synonyms = qPanel.querySelector(`input[data-syn="${s}"]`).value.split(";").map(x => x.trim()).filter(Boolean);
+  });
+  t.question_type = document.getElementById("qType").value;
+  t.domain = document.getElementById("qDomain").value;
+  t.relation = { predicate: document.getElementById("qPred").value, polarity: document.getElementById("qPol").value };
+  const btn = document.getElementById("qUpdate");
+  btn.disabled = true; btn.textContent = "Looking up...";
+  try {
+    const r = await jsonPost(`/api/question/${qState.id}`, { template: t });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    qState = await r.json();
+    renderQuestion();
+  } catch (e) { btn.disabled = false; btn.textContent = "Update links"; alert("Not updated: " + errText(e)); }
+}
+document.getElementById("qBtn").onclick = structureQuestion;
 document.getElementById("keyBtn").onclick = keyPapers;
 taskInput.addEventListener("keydown", e => { if (e.key === "Enter") searchPapers(); });
 
@@ -1274,7 +1944,7 @@ async function find() {
       <div><b>2. Graph paths:</b> ${t.paths.length}
         ${t.paths.slice(0, 12).map(p => `<div>· ${esc(p.source)} → ${esc(relName(p.relation))} → ${esc(p.target)}</div>`).join("")}
         ${t.paths.length > 12 ? "<div>· …</div>" : ""}</div>
-      <div><b>3. Topics:</b> ${t.communities.map(c => esc(c.title)).join("; ") || "none"}</div>
+      <div><b>3. Approaches:</b> ${t.communities.map(c => esc(c.title)).join("; ") || "none"}</div>
       <div><b>4. Passages:</b> fused from graph pointers, vector search and keyword search (badges on each result)</div>
       <button id="showSub" style="margin-top:4px">Show the subgraph in the graph</button>
     </details>
@@ -1378,10 +2048,11 @@ async function mentionsBlock(ref) {
   ]);
   // paragraphs the graph pointers lead to
   const paras = chunks.map(c => ({ file_hash: c.file_hash, title: c.title, quote: c.text.length > 280 ? c.text.slice(0, 280) + "…" : c.text,
-                                   loc: { page: c.page, paragraph: [c.bbox], sentence: [] } }));
+                                   loc: { page: c.page, paragraph: [c.bbox], sentence: [], pos: c.pos } }));
   pdf.mentions = [...quotes, ...paras];
   if (!pdf.mentions.length) return "";
-  const item = (m, i) => `<div class="mention" data-i="${i}">“${esc(m.quote)}”<div class="src">${esc(m.title)} · p. ${m.loc.page + 1}</div></div>`;
+  const item = (m, i) => `<div class="mention" data-i="${i}">“${esc(m.quote)}”<div class="src">${esc(m.title)} · p. ${m.loc.page + 1}${
+      m.loc.mito ? ` · <span title="MiTO mention type: mito:${m.loc.mito}">${esc(MITO[m.loc.mito])}</span>` : ""}</div>${posLine(m.loc.pos)}</div>`;
   return (quotes.length ? `<div class="kv"><div class="k">Evidence sentences (${quotes.length}) · click to view in the PDF</div>${quotes.map(item).join("")}</div>` : "")
     + (paras.length ? `<div class="kv"><details${quotes.length ? "" : " open"}><summary class="k">Paragraphs linked from the graph (${paras.length})</summary>
         ${paras.map((m, i) => item(m, quotes.length + i)).join("")}</details></div>` : "");
@@ -1489,8 +2160,16 @@ async function refresh() {
 
 document.getElementById("search").oninput = draw;
 document.getElementById("showRefs").onchange = draw;
+document.getElementById("roleFilter").onchange = draw;
+// References and the kinds of links between papers only apply to the papers view
+function syncLevelControls() {
+  document.getElementById("refsLabel").style.display = superLevel() ? "" : "none";
+  document.getElementById("linkOpts").style.display = superLevel() ? "" : "none";
+}
+document.getElementById("levelSel").onchange = () => { syncLevelControls(); draw(); };
+document.querySelectorAll("#linkOpts input").forEach(cb => cb.onchange = draw);
+syncLevelControls();
 document.getElementById("methodBtn").onclick = showMethodology;
-document.getElementById("commBtn").onclick = showCommunities;
 document.getElementById("rdfBtn").onclick = () => { location.href = "/api/export/rdf"; };
 document.getElementById("canonBtn").onclick = async () => {
   const btn = document.getElementById("canonBtn");

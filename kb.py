@@ -9,6 +9,7 @@ Tables:
   papers      full metadata of every paper in the knowledge base
   nodes       every entity in the graph (paper, author, method, dataset, ...), id like "method:transformer"
   edges       relations between entities; paper_id records which paper they came from (used for clean-up)
+  edge_refs   the cited work (ref_id, a paper node) a relation of paper paper_id rests on, if any
   mentions    verbatim sentences and paragraph positions of entities / relations in the PDF
               (ref is a node id or "source|relation|target")
   passages    bottom layer of the knowledge base: every paragraph (chunk) of every paper, with an FTS5
@@ -19,8 +20,7 @@ Tables:
   aliases     alternative names merged away during canonicalization -> canonical name, see canon.py
   communities topic communities of the graph and their summaries (like Microsoft GraphRAG community
               summaries), see graphrag.py
-  ontology_lookup / ontology_terms
-              cached ontology matches of entities and ontology terms, see ontology.py
+  structure   every paper's sections, paragraphs, sentences, figures and tables (DoCO / DEO), see structure.py
 Entities with the same (canonical) name become the same node, so papers connect into one large graph.
 """
 import json
@@ -38,9 +38,8 @@ _lock = threading.Lock()     # several jobs may write at the same time
 changes = {"n": 0}           # incremented on every write, so the in-memory vector cache knows when to reload
 
 # Name of the edge between a paper and each kind of entity
-MAX_CLASS_DEPTH = 4  # levels of ontology classes above an entity (ontology.py keeps at most 3)
-PAPER_EDGE = {"task": "addresses", "dataset": "uses_dataset", "metric": "evaluated_with", "result": "reports",
-              "material": "studies", "condition": "has_condition", "concept": "mentions"}
+PAPER_EDGE = {"task": "addresses", "theory": "uses_theory", "dataset": "uses_dataset", "metric": "evaluated_with",
+              "result": "reports", "material": "studies", "condition": "has_condition", "concept": "mentions"}
 
 
 def _connect():
@@ -70,6 +69,10 @@ def init_db():
             source TEXT, target TEXT, relation TEXT, paper_id TEXT,
             UNIQUE(source, target, relation, paper_id)
         );
+        CREATE TABLE IF NOT EXISTS edge_refs (
+            source TEXT, target TEXT, relation TEXT, paper_id TEXT, ref_id TEXT,
+            UNIQUE(source, target, relation, paper_id, ref_id)
+        );
         CREATE TABLE IF NOT EXISTS mentions (
             ref TEXT, paper_id TEXT, quote TEXT, loc_json TEXT
         );
@@ -95,6 +98,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS communities (
             id INTEGER PRIMARY KEY, members_json TEXT, title TEXT, summary TEXT, signature TEXT
         );
+        CREATE TABLE IF NOT EXISTS structure (paper_id TEXT PRIMARY KEY, json TEXT);
         CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(
             text, paper_id UNINDEXED, file_hash UNINDEXED, page UNINDEXED, bbox UNINDEXED,
             tokenize='porter unicode61'
@@ -103,8 +107,25 @@ def init_db():
         # Files that were being processed when the program was closed go back to the queue
         # (Batch jobs keep running at Google, nothing to do for them)
         conn.execute("UPDATE files SET status='pending', note='' WHERE status IN ('preparing','processing')")
+        _drop_chemistry_ontologies(conn)
     PAPERS_DIR.mkdir(exist_ok=True)
     _migrate_old_pdfs()
+
+
+def _drop_chemistry_ontologies(conn):
+    """Knowledge bases of older versions linked entities to chemistry ontologies (ChEBI, RXNO, ...): remove the
+    ontology class nodes, their is_a edges, the stored matches and their tables (once)."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='ontology_lookup'").fetchone():
+        return
+    conn.execute("DELETE FROM edges WHERE paper_id='ontology'")
+    conn.execute("DELETE FROM vectors WHERE kind='node' AND key IN (SELECT id FROM nodes WHERE type='class')")
+    conn.execute("DELETE FROM nodes WHERE type='class'")
+    for row in conn.execute("SELECT id, props_json FROM nodes WHERE props_json LIKE '%\"ontology\"%'").fetchall():
+        props = json.loads(row["props_json"])
+        props.pop("ontology", None)
+        conn.execute("UPDATE nodes SET props_json=? WHERE id=?", (json.dumps(props, ensure_ascii=False), row["id"]))
+    conn.execute("DROP TABLE IF EXISTS ontology_lookup")
+    conn.execute("DROP TABLE IF EXISTS ontology_terms")
 
 
 def _migrate_old_pdfs():
@@ -264,8 +285,27 @@ def update_reference_ranks(pid, meta):
 def with_defaults(meta: dict) -> dict:
     """Results stored by older versions may lack some fields."""
     return {"doi": None, "year": None, "venue": None, "summary": "", "authors": [], "research_field": "",
-            "keywords": [], "methods": [], "entities": [], "references": [], "relations": [],
+            "keywords": [], "methods": [], "entities": [], "references": [], "relations": [], "roles": [],
             "citations": {"citation_count": None, "source": None}, **meta}
+
+
+def _ref_note(ref) -> dict:
+    """What the citing paper says about one reference: importance (LLM), in-text citation count and citing
+    sentences (C4O) and citation types (CiTO), see citations.py."""
+    return {"importance": ref.get("importance", "normal"), "reason": ref.get("reason", ""),
+            "in_text": ref.get("in_text"), "contexts": ref.get("contexts") or [], "cito": ref.get("cito") or []}
+
+
+def update_reference_citations(pid, meta):
+    """Store a paper's result again after its in-text citations were counted / typed, and update the notes on
+    its reference nodes."""
+    with _lock, _connect() as conn:
+        conn.execute("UPDATE papers SET metadata_json=? WHERE id=?", (json.dumps(meta, ensure_ascii=False), pid))
+        for ref in meta.get("references") or []:
+            rid = node_id("paper", ref["title"]) if ref.get("title") else None
+            if rid and conn.execute("SELECT 1 FROM nodes WHERE id=?", (rid,)).fetchone():
+                _set_per_paper(conn, rid, "ref_notes", pid, _ref_note(ref))
+    changes["n"] += 1
 
 
 def add_paper(meta: dict, file_name: str, file_hash: str, mentions: list) -> str:
@@ -288,6 +328,7 @@ def add_paper(meta: dict, file_name: str, file_hash: str, mentions: list) -> str
         _upsert_node(conn, pid, "paper", meta["title"], {
             "in_kb": True, "year": meta["year"], "doi": meta["doi"],
             "citation_count": cites["citation_count"], "summary": meta["summary"],
+            "roles": list(dict.fromkeys(r["role"] for r in meta["roles"])),
         })
 
         # 3. Authors / institutions
@@ -341,8 +382,7 @@ def add_paper(meta: dict, file_name: str, file_hash: str, mentions: list) -> str
             if ref.get("percentile") is not None:  # rank within its field and year (OpenAlex)
                 _upsert_node(conn, rid, "paper", ref["title"], {
                     "percentile": ref["percentile"], "top_1_percent": ref["top_1_percent"], "fwci": ref.get("fwci")})
-            _set_per_paper(conn, rid, "ref_notes", pid,
-                           {"importance": ref.get("importance", "normal"), "reason": ref.get("reason", "")})
+            _set_per_paper(conn, rid, "ref_notes", pid, _ref_note(ref))
             _edge(conn, pid, rid, "cites", pid)
 
         # 7. Semantic triples from the LLM (relation types come from a fixed set)
@@ -352,6 +392,10 @@ def add_paper(meta: dict, file_name: str, file_hash: str, mentions: list) -> str
             _upsert_node(conn, s, r["source_type"], r["source"])
             _upsert_node(conn, t, r["target_type"], r["target"])
             _edge(conn, s, t, r["relation"], pid)
+            if r.get("reference") and s != t:  # the cited work the relation rests on (a node from step 6)
+                rid = node_id("paper", r["reference"])
+                if conn.execute("SELECT 1 FROM nodes WHERE id=?", (rid,)).fetchone():
+                    conn.execute("INSERT OR IGNORE INTO edge_refs VALUES (?,?,?,?,?)", (s, t, r["relation"], pid, rid))
     return pid
 
 
@@ -382,6 +426,10 @@ def merge_nodes(alias_id: str, canonical_id: str, canonical_label: str):
             conn.execute(f"UPDATE OR IGNORE edges SET {col}=? WHERE {col}=?", (canonical_id, alias_id))
             conn.execute(f"DELETE FROM edges WHERE {col}=?", (alias_id,))
         conn.execute("DELETE FROM edges WHERE source=target")
+        for col in ("source", "target", "ref_id"):
+            conn.execute(f"UPDATE OR IGNORE edge_refs SET {col}=? WHERE {col}=?", (canonical_id, alias_id))
+            conn.execute(f"DELETE FROM edge_refs WHERE {col}=?", (alias_id,))
+        conn.execute("DELETE FROM edge_refs WHERE source=target")
         # refs in evidence / pointers: the node id itself, or a relation "source|relation|target"
         for table in ("mentions", "links"):
             rows = conn.execute(f"SELECT rowid, ref FROM {table} WHERE ref=? OR ref LIKE ? OR ref LIKE ?",
@@ -403,6 +451,12 @@ def _remove_paper(conn, pid: str):
     changes["n"] += 1
     conn.execute("DELETE FROM papers WHERE id=?", (pid,))
     conn.execute("DELETE FROM edges WHERE paper_id=?", (pid,))
+    conn.execute("DELETE FROM edge_refs WHERE paper_id=?", (pid,))
+    conn.execute("DELETE FROM structure WHERE paper_id=?", (pid,))
+    try:   # its segment layer (segments.py), labelled again with the new structure
+        conn.execute("DELETE FROM segments WHERE paper_id=?", (pid,))
+    except sqlite3.OperationalError:
+        pass
     # Remove what this paper left on other nodes (reference notes, methodology summaries)
     for row in conn.execute("SELECT id, props_json FROM nodes WHERE props_json LIKE ?", (f"%{pid}%",)).fetchall():
         props = json.loads(row["props_json"])
@@ -411,14 +465,8 @@ def _remove_paper(conn, pid: str):
         conn.execute("UPDATE nodes SET props_json=? WHERE id=?", (json.dumps(props, ensure_ascii=False), row["id"]))
     # If other papers still cite it, keep it as a placeholder; otherwise delete it with all orphaned nodes
     conn.execute("UPDATE nodes SET props_json=json_set(props_json,'$.in_kb',json('false')) WHERE id=?", (pid,))
-    # (is_a edges to ontology classes do not keep an entity alive; see ontology.py)
-    conn.execute("""DELETE FROM nodes WHERE type != 'class'
-                    AND id NOT IN (SELECT source FROM edges WHERE paper_id != 'ontology')
-                    AND id NOT IN (SELECT target FROM edges WHERE paper_id != 'ontology')
-                    AND id NOT IN (SELECT id FROM papers)""")
-    for _ in range(MAX_CLASS_DEPTH):  # then the ontology classes nobody points to any more
-        conn.execute("DELETE FROM edges WHERE source NOT IN (SELECT id FROM nodes) OR target NOT IN (SELECT id FROM nodes)")
-        conn.execute("DELETE FROM nodes WHERE type='class' AND id NOT IN (SELECT target FROM edges)")
+    conn.execute("""DELETE FROM nodes WHERE id NOT IN (SELECT source FROM edges)
+                    AND id NOT IN (SELECT target FROM edges) AND id NOT IN (SELECT id FROM papers)""")
 
 
 def delete_paper(pid: str, status="ignored"):
@@ -429,6 +477,56 @@ def delete_paper(pid: str, status="ignored"):
         _remove_paper(conn, pid)
         if row:
             conn.execute("UPDATE files SET status=?, note='' WHERE hash=?", (status, row["file_hash"]))
+
+
+# ---------- Paper structure (structure.py) ----------
+
+_structures = {}  # (database, paper id) -> (structure, write counter when read)
+
+
+def set_structure(pid, struct):
+    with _lock, _connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO structure VALUES (?,?)", (pid, json.dumps(struct, ensure_ascii=False)))
+        try:   # the segment layer refers to section numbers: labelled again for the new structure
+            conn.execute("DELETE FROM segments WHERE paper_id=?", (pid,))
+        except sqlite3.OperationalError:
+            pass
+    changes["n"] += 1
+
+
+def get_structure(pid):
+    """A paper's structure (sections, paragraphs, sentences, figures), cached until the next write."""
+    key = (DB_PATH, pid)
+    hit = _structures.get(key)
+    if hit and hit[1] == changes["n"]:
+        return hit[0]
+    try:
+        with _connect() as conn:
+            row = conn.execute("SELECT json FROM structure WHERE paper_id=?", (pid,)).fetchone()
+    except sqlite3.OperationalError:  # older knowledge base opened read-only (MCP server)
+        row = None
+    struct = json.loads(row["json"]) if row else None
+    if len(_structures) > 40:
+        _structures.clear()
+    _structures[key] = (struct, changes["n"])
+    return struct
+
+
+def add_positions(chunks):
+    """Give paragraphs found by search / graph pointers their position in the paper ("3.2 ... > paragraph 4")."""
+    import structure
+    for c in chunks:
+        pos = structure.position(get_structure(c["paper_id"]), c["page"], [c["bbox"]])
+        c["pos"] = pos
+    return chunks
+
+
+def update_mention_positions(pid, positions):
+    """positions: [(rowid, loc)] of this paper's mentions."""
+    with _lock, _connect() as conn:
+        conn.executemany("UPDATE mentions SET loc_json=? WHERE rowid=? AND paper_id=?",
+                         [(json.dumps(loc), rowid, pid) for rowid, loc in positions])
+    changes["n"] += 1
 
 
 # ---------- Reading ----------
@@ -468,9 +566,12 @@ def _annotate(nodes, edges):
     """Importance values for the UI: a reference's importance / how many papers in the knowledge base
     cite it, and a method's emphasis."""
     cited_by = {}
+    notes_of = {n["id"]: n.get("ref_notes") or {} for n in nodes}
     for e in edges:
         if e["relation"] == "cites":
             cited_by[e["target"]] = cited_by.get(e["target"], 0) + 1
+            note = notes_of.get(e["target"], {}).get(e["source"]) or {}
+            e["in_text"], e["cito"] = note.get("in_text"), note.get("cito") or []
     for n in nodes:
         notes = n.get("ref_notes") or {}
         if notes:
@@ -491,5 +592,17 @@ def get_graph():
                   "papers": r["papers"].split("|")}
                  for r in conn.execute("SELECT source, target, relation, group_concat(paper_id,'|') AS papers "
                                        "FROM edges GROUP BY source, target, relation")]
+        # The cited works each relation rests on, per paper that states it
+        refs = {}
+        try:
+            rows = conn.execute("SELECT * FROM edge_refs").fetchall()
+        except sqlite3.OperationalError:  # a knowledge base of an older version opened read-only (MCP server)
+            rows = []
+        for r in rows:
+            refs.setdefault((r["source"], r["target"], r["relation"]), []).append(
+                {"paper": r["paper_id"], "reference": r["ref_id"]})
+    for e in edges:
+        if (e["source"], e["target"], e["relation"]) in refs:
+            e["references"] = refs[(e["source"], e["target"], e["relation"])]
     _annotate(nodes, edges)
     return {"nodes": nodes, "edges": edges}

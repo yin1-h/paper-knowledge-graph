@@ -27,7 +27,11 @@ import discover
 import graphrag
 import kb
 import llm_local
-import ontology
+import background
+import question
+import rdf
+import segments
+import structure
 import pipeline
 import projects
 import extractor
@@ -55,9 +59,12 @@ def load_dotenv():
 
 
 load_dotenv()
+extractor.setup_tracing()  # optional Langfuse monitoring of every LLM request (also PaperQA2's), see .env
 projects.start()  # opens the last project, if any (projects exist only when the user creates them)
 if kb.DB_PATH:
-    threading.Thread(target=pipeline.ensure_index, daemon=True).start()  # fill in missing vectors, pointers, communities
+    threading.Thread(target=pipeline.ensure_index, daemon=True).start()  # fill in missing vectors and pointers
+# waiting papers (new PDFs, papers stopped by a used-up daily quota) are processed automatically (AUTO_PROCESS)
+threading.Thread(target=pipeline.auto_process_loop, daemon=True).start()
 app = FastAPI(title="Paper KG")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 NO_PROJECT_OK = ("/api/projects", "/api/pick-folder", "/api/engines")
@@ -74,7 +81,7 @@ async def need_project(request: Request, call_next):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})  # always the current UI
 
 
 # ---------- Projects ----------
@@ -89,20 +96,33 @@ def list_projects():
     return {**projects.list_projects(), "busy": pipeline.busy()}
 
 
+def _zotero_collection(name):
+    """The project's Zotero collection, created right away (zotero_sync.py; only with ZOTERO_API_KEY)."""
+    import zotero_sync
+    try:
+        zotero_sync.ensure_collection(name)
+    except Exception as e:
+        print(f"Zotero: collection not created ({type(e).__name__}: {str(e)[:120]})")
+
+
 @app.post("/api/projects")
 def create_project(p: NewProject):
     try:
-        return pipeline.create_project(p.name, p.folder)
+        out = pipeline.create_project(p.name, p.folder)
     except (ValueError, RuntimeError) as e:
         raise HTTPException(400, str(e))
+    threading.Thread(target=_zotero_collection, args=(p.name,), daemon=True).start()
+    return out
 
 
 @app.post("/api/projects/switch")
 def switch_project(name: str):
     try:
-        return pipeline.switch_project(name)
+        out = pipeline.switch_project(name)
     except (ValueError, RuntimeError) as e:
         raise HTTPException(400, str(e))
+    threading.Thread(target=_zotero_collection, args=(name,), daemon=True).start()
+    return out
 
 
 @app.post("/api/projects/rename")
@@ -212,9 +232,9 @@ def canonicalize():
 
 @app.get("/api/export/rdf")
 def export_rdf():
-    """The knowledge graph as RDF Turtle, with ontology alignments as skos:exactMatch / skos:closeMatch."""
+    """The knowledge graph as RDF Turtle, with citations in CiTO and C4O (see rdf.py)."""
     name = projects._load().get("current") or "project"
-    return Response(ontology.export_turtle(name), media_type="text/turtle", headers={
+    return Response(rdf.export_turtle(name), media_type="text/turtle", headers={
         "Content-Disposition": f'attachment; filename="{"".join(c if c.isalnum() else "_" for c in name)}.ttl"'})
 
 
@@ -228,9 +248,6 @@ def aliases(type: str, label: str):
     return canon.aliases_of(type, label)
 
 
-@app.get("/api/communities")
-def communities():
-    return graphrag.list_communities()
 
 
 @app.get("/api/mentions")
@@ -301,6 +318,16 @@ def engines():
 class PaperSearch(BaseModel):
     task: str
     year_from: int | None = None
+    question_id: int | None = None  # search with this question template (question.py)
+
+
+def _plan(q: PaperSearch):
+    if not q.question_id:
+        return None
+    template = question.load(q.question_id)
+    if template is None:
+        raise HTTPException(404, "Question template not found")
+    return question.compile_queries(template)
 
 
 @app.post("/api/discover")
@@ -308,21 +335,94 @@ def discover_papers(q: PaperSearch):
     """Papers for a research task from Semantic Scholar, OpenAlex, arXiv and Crossref, ranked by meaning."""
     if not q.task.strip():
         raise HTTPException(400, "Describe the task first")
-    return discover.search(q.task, q.year_from)
+    return discover.search(q.task, q.year_from, plan=_plan(q))
 
 
-class PaperItems(BaseModel):
+class QuestionText(BaseModel):
+    text: str
+
+
+class QuestionTemplate(BaseModel):
+    template: dict
+
+
+@app.post("/api/question")
+def structure_question(q: QuestionText):
+    """Fill the question template from free text (1 LLM request), link its concepts to ontology terms, check it
+    (SHACL) and store it as a small knowledge graph of the project."""
+    if not q.text.strip():
+        raise HTTPException(400, "Write the question first")
+    try:
+        out = question.prepare(question.fill(q.text))
+    except Exception as e:
+        raise HTTPException(503, f"Could not fill the template: {str(e)[:200]}")
+    _schema_changed()
+    return out
+
+
+def _schema_changed():
+    """A question may add background classes: place the entities into them in the background."""
+    threading.Thread(target=pipeline.classify_background, daemon=True).start()
+
+
+@app.get("/api/approaches")
+def approach_table():
+    """The approach x role table and the algorithm pool (segments.matrix)."""
+    return segments.matrix()
+
+
+@app.get("/api/background")
+def background_classes():
+    """The project's background classes (from its questions) and how many entities each has."""
+    cls = background.classes()
+    counts = {}
+    for n in kb.get_graph()["nodes"]:
+        b = n.get("background") or {}
+        if b.get("iri"):
+            counts[b["iri"]] = counts.get(b["iri"], 0) + 1
+    return {"version": background.version(cls), "classes": [{**c, "entities": counts.get(c["iri"], 0)} for c in cls]}
+
+
+@app.post("/api/question/{qid}")
+def update_question(qid: int, q: QuestionTemplate):
+    """The template after the user corrected it: link the concepts again, check and store."""
+    out = question.prepare(q.template, qid)
+    _schema_changed()
+    return out
+
+
+@app.get("/api/question/{qid}")
+def get_question(qid: int):
+    """A stored question template, checked again (no new lookups)."""
+    template = question.load(qid)
+    if template is None:
+        raise HTTPException(404)
+    return question.prepare(template, qid, regrounded=False)
+
+
+@app.get("/api/question/{qid}/ttl")
+def question_turtle(qid: int):
+    template = question.load(qid)
+    if template is None:
+        raise HTTPException(404)
+    name = projects._load().get("current") or "project"
+    ttl = question.to_graph(template, question.iri(qid, name)).serialize(format="turtle")
+    return Response(ttl, media_type="text/turtle",
+                    headers={"Content-Disposition": f'attachment; filename="question_{qid}.ttl"'})
+
+
 @app.post("/api/discover/key")
 def discover_key(q: PaperSearch):
     """The 5-10 key papers for a question (query expansion, citation snowball, LLM choice; about 2 LLM requests),
     streamed as one JSON event per line: status ... then done (or error)."""
     if not q.task.strip():
         raise HTTPException(400, "Describe the task first")
+    plan = _plan(q)
     events = queue.Queue()
 
     def work():
         try:
-            result = discover.key_papers(q.task, q.year_from,
+            result = discover.key_papers(q.task, q.year_from, plan=plan,
                                          on_status=lambda text: events.put({"type": "status", "text": text}))
             events.put({"type": "done", **result})
         except Exception as e:
@@ -341,6 +441,7 @@ def discover_key(q: PaperSearch):
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
+class PaperItems(BaseModel):
     items: list[dict]
     process: bool = True
 
@@ -352,7 +453,21 @@ def discover_download(body: PaperItems):
     results = discover.download(body.items)
     paths = [Path(r["path"]) for r in results if r["ok"]]
     queued = pipeline.update("now", [pipeline.file_hash(p) for p in paths]) if body.process and paths else 0
+    # the ones without a free PDF go into the project's Zotero collection, to be completed there (zotero_sync.py)
+    failed = [item for item, r in zip(body.items, results) if not r["ok"]]
+    name = projects.current.get("name")
+    threading.Thread(target=_zotero_candidates, args=(name, failed), daemon=True).start()
     return {"results": results, "queued": queued}
+
+
+def _zotero_candidates(name, items):
+    import zotero_sync
+    try:
+        n = zotero_sync.add_candidates(name, items)
+        if n:
+            print(f"Added {n} paper(s) without a free PDF to the Zotero collection {name}")
+    except Exception as e:
+        print(f"Zotero: candidates not added ({type(e).__name__}: {str(e)[:120]})")
 
 
 @app.get("/api/manual")
@@ -385,6 +500,10 @@ def paper(paper_id: str):
     p = kb.get_paper(paper_id)
     if p is None:
         raise HTTPException(404)
+    struct = kb.get_structure(paper_id)  # sections and their DEO roles, figures and tables (structure.py)
+    p["outline"] = structure.outline(struct) if struct else []
+    p["figures"] = [{k: f[k] for k in ("label", "kind", "page")} for f in struct["figures"]] if struct else []
+    p["segments"] = segments.for_paper(paper_id)  # approaches and roles of its sections (segments.py)
     return p
 
 

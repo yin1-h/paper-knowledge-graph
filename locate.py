@@ -121,12 +121,23 @@ def locate_mentions(pdf_path, meta: dict, node_id) -> list:
     out = []
     for m in meta.get("entity_mentions", []):
         ref = node_id(m["entity_type"], m["entity"])
-        out.append({"ref": ref, "quote": m["quote"], "loc": find(m["quote"], m["page"])})
+        loc = find(m["quote"], m["page"])
+        loc["mito"] = mention_type(m["entity"], m["quote"])
+        out.append({"ref": ref, "quote": m["quote"], "loc": loc})
     for r in meta.get("relations", []):
         if r.get("evidence"):
             ref = edge_ref(node_id(r["source_type"], r["source"]), r["relation"], node_id(r["target_type"], r["target"]))
             out.append({"ref": ref, "quote": r["evidence"], "loc": find(r["evidence"], r["page"])})
     return out
+
+
+def mention_type(name: str, quote: str) -> str:
+    """MiTO mention type: "explicit" when the sentence names the entity (its name or the abbreviation in
+    "Full Name (ACR)"), else "implicit" (the sentence is about it without naming it)."""
+    q = " " + " ".join(_tokens(quote)) + " "
+    m = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", name)
+    names = [name] + ([m.group(1), m.group(2)] if m else [])
+    return "explicit" if any(" " + " ".join(_tokens(n)) + " " in q for n in names if _tokens(n)) else "implicit"
 
 
 def edge_ref(source, relation, target):

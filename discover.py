@@ -3,6 +3,9 @@
 Search (no LLM, about 5-15 seconds):
   - Semantic Scholar paper search (relevance ranking; SEMANTIC_SCHOLAR_API_KEY in .env avoids its shared limit)
   - OpenAlex search (broad coverage, field/year citation percentile, open-access locations)
+  - OpenAlex search by meaning (as Elicit does: the whole question is embedded and compared with the embedded
+    title + abstract of every work, so papers are found even when they use other words; $0.001 per search from
+    the free $1-per-day budget of an OpenAlex API key)
   - arXiv (preprints, usually the newest work)
   - Crossref, journal articles of the last RECENT_DAYS days (DOIs are registered when a paper is published, so
     this finds new journal papers that OpenAlex / Semantic Scholar have not indexed yet)
@@ -21,7 +24,9 @@ UNPAYWALL_EMAIL is set in .env) and keeps the first response that really is a PD
 import json
 import math
 import os
+import random
 import re
+import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -75,6 +80,21 @@ def _authors(names):
     return (names[0] + (" et al." if len(names) > 1 else "")) if names else ""
 
 
+S2_PAUSE = 120          # seconds Semantic Scholar is left out after its shared limit refused a request
+_s2_blocked = {"until": 0.0}
+_pace_lock = threading.Lock()
+_last_call = {}
+
+
+def _pace(name, seconds):
+    """Wait so that requests to one service are at least `seconds` apart (across threads)."""
+    with _pace_lock:
+        wait = _last_call.get(name, 0) + seconds - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[name] = time.time()
+
+
 def search_semantic_scholar(task, year_from=None):
     params = {"query": task, "limit": LIMIT, "fields": "title,year,publicationDate,venue,authors,externalIds,"
                                                        "abstract,citationCount,openAccessPdf,url"}
@@ -83,11 +103,19 @@ def search_semantic_scholar(task, year_from=None):
     headers = dict(HEADERS)
     if os.environ.get("SEMANTIC_SCHOLAR_API_KEY"):
         headers["x-api-key"] = os.environ["SEMANTIC_SCHOLAR_API_KEY"]
-    for wait in (1.5, 3, 0):  # the shared limit without a key often answers 429: try again shortly
+    # Without a key the limit is shared by everyone and usually answers 429: one request per second from here, one
+    # retry (with a random wait, so parallel searches do not retry at the same moment), then leave Semantic Scholar
+    # out for S2_PAUSE seconds instead of waiting for it in every search
+    if time.time() < _s2_blocked["until"]:
+        raise requests.HTTPError("429 Too Many Requests (Semantic Scholar's shared limit; skipped for a while)")
+    for wait in (1.5, 0):
+        _pace("Semantic Scholar", 1.1)
         r = requests.get(f"{metadata.S2}/search", params=params, headers=headers, timeout=TIMEOUT)
         if r.status_code != 429 or not wait:
             break
-        time.sleep(wait)
+        time.sleep(wait + random.random())
+    if r.status_code == 429 and "x-api-key" not in headers:
+        _s2_blocked["until"] = time.time() + S2_PAUSE
     r.raise_for_status()
     out = []
     for p in r.json().get("data") or []:
@@ -117,6 +145,22 @@ def _from_openalex(w, source="OpenAlex"):
                  citations=w.get("cited_by_count"), percentile=rank["percentile"],
                  top_1_percent=rank["top_1_percent"], pdf_urls=list(dict.fromkeys(pdfs)), url=w.get("id"),
                  sources=[source])
+
+
+def search_openalex_semantic(text, year_from=None):
+    """Search by meaning (like Elicit): OpenAlex embeds title + abstract + venue of every work with
+    Qwen3-Embedding-0.6B and returns the 50 nearest to the text, so a whole question or a paragraph can be the query
+    and the words need not match. $0.001 per call (the free API key gives $1 per day); 1 request per second."""
+    params = {"search.semantic": text[:2000], "per-page": 50, "select": OA_FIELDS}
+    if year_from:
+        params["filter"] = f"publication_year:>{int(year_from) - 1}"
+    _pace("OpenAlex semantic", 1.05)
+    r = metadata._oa("/works", params)
+    if r.status_code == 429:  # per-second limit: free to retry
+        time.sleep(1.5)
+        r = metadata._oa("/works", params)
+    r.raise_for_status()
+    return [_from_openalex(w, "OpenAlex (by meaning)") for w in r.json().get("results") or []]
 
 
 def search_openalex(task, year_from=None):
@@ -189,7 +233,8 @@ def search_crossref_all(task, year_from=None):
     return search_crossref_recent(task, year_from, recent=False)
 
 
-SOURCES = {"Semantic Scholar": search_semantic_scholar, "OpenAlex": search_openalex, "arXiv": search_arxiv,
+SOURCES = {"Semantic Scholar": search_semantic_scholar, "OpenAlex": search_openalex,
+           "OpenAlex (by meaning)": search_openalex_semantic, "arXiv": search_arxiv,
            "Crossref (recent)": search_crossref_recent}
 FALLBACK = {"Crossref": search_crossref_all}  # asked when OpenAlex fails
 
@@ -319,16 +364,31 @@ def _rank(items, question, prefilter=0, also=()):
     return items
 
 
-def search(task: str, year_from=None) -> dict:
-    """Search all sources at the same time; returns {results, errors}."""
+def _template_search(plan, year_from, results, errors, on_status=lambda text: None):
+    """The boolean queries of a question template (question.py) on OpenAlex: (names of A) AND (names of B), where
+    the names come from the ontology terms the concepts are linked to plus the LLM's synonyms."""
+    for k, q in enumerate(plan.get("boolean") or []):
+        on_status(f"Searching with the template ({k + 1}/{len(plan['boolean'])}): {q[:90]}")
+        try:
+            results.extend(search_openalex(q, year_from))
+        except Exception as e:
+            errors.setdefault("OpenAlex (template)", f"{type(e).__name__}: {str(e)[:120]}")
+
+
+def search(task: str, year_from=None, plan=None) -> dict:
+    """Search all sources at the same time; returns {results, errors}. plan: the compiled question template
+    (question.compile_queries), whose boolean queries are searched too and whose sentence also ranks."""
     task = task.strip()
     results, errors = _search_sources(task, year_from)
+    if plan:
+        _template_search(plan, year_from, results, errors)
     items = _merge(results)
     try:
         _complete_from_openalex(items)
     except requests.RequestException:
         pass
-    items = _rank(items, task)
+    # many results (template queries): titles first, abstracts only for the best POOL (embedding is slow on a CPU)
+    items = _rank(items, task, prefilter=80 if len(items) > 1.5 * POOL else 0, also=[plan["sentence"]] if plan else ())
     _flag(items)
     items = [i for i in items if i["relevance"] >= RELEVANT] or items  # off-topic hits only if nothing better
     items.sort(key=lambda i: -i["relevance"])
@@ -541,16 +601,22 @@ def _pick(question, shortlist, readings=()):
     return [p for p in picks if 0 <= p["n"] < len(shortlist)]
 
 
-def key_papers(question: str, year_from=None, on_status=lambda text: None, trace=None) -> dict:
+def key_papers(question: str, year_from=None, on_status=lambda text: None, trace=None, plan=None) -> dict:
     """The few most important papers for a question; returns {results, queries, errors, notes, stats}.
-    trace: a dict that receives the titles of all papers found and of the shortlist (for benchmarks)."""
+    trace: a dict that receives the titles of all papers found and of the shortlist (for benchmarks).
+    plan: the compiled question template (question.compile_queries): its short queries replace the LLM's, and its
+    boolean queries are searched as well."""
     question = question.strip()
     notes = []
-    on_status("Writing search queries (1 LLM request)...")
-    try:
-        queries = _queries(question)
-    except Exception as e:
-        queries, notes = [], [f"Search queries not expanded ({type(e).__name__}); searched the question only"]
+    if plan:
+        queries = plan["short"]
+        notes.append("Searched with the question template (its concepts, ontology names and synonyms)")
+    else:
+        on_status("Writing search queries (1 LLM request)...")
+        try:
+            queries = _queries(question)
+        except Exception as e:
+            queries, notes = [], [f"Search queries not expanded ({type(e).__name__}); searched the question only"]
     queries = list(dict.fromkeys([question] + _named(question) + queries))[:8]
     results, errors = [], {}
 
@@ -566,19 +632,30 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None, trace
             time.sleep(1)
 
     run(queries, True)
+    if plan:
+        _template_search(plan, year_from, results, errors, on_status)
+        queries += plan["boolean"]
     on_status("Ranking by meaning...")
-    items = _rank(_merge(results), question, prefilter=POOL)
+    items = _rank(_merge(results), question, prefilter=POOL, also=[plan["sentence"]] if plan else ())
     # Round 2: make a vague question specific with the field's own terms, then search what round 1 missed
     readings = []
     on_status("Making the question more specific (1 LLM request)...")
     try:
         top = sorted(items, key=lambda i: -i["relevance"])[:15]
         readings, more = _refine(question, top, queries)
+        for k, reading in enumerate(readings):  # each concrete reading is a whole sentence: search it by meaning
+            on_status(f"Searching by meaning ({k + 1}/{len(readings)}): {reading[:80]}")
+            try:
+                results.extend(search_openalex_semantic(reading, year_from))
+            except Exception as e:
+                errors.setdefault("OpenAlex (by meaning)", f"{type(e).__name__}: {str(e)[:120]}")
         if more:
             run(more, False)
             queries += more
+        if more or readings:
             on_status("Ranking by meaning...")
-            items = _rank(_merge(results), question, prefilter=POOL, also=readings)
+            items = _rank(_merge(results), question, prefilter=POOL,
+                          also=list(readings) + ([plan["sentence"]] if plan else []))
     except Exception as e:
         notes.append(f"No second, more specific search ({type(e).__name__})")
     seeds = sorted(items, key=lambda i: -i["relevance"])[:SEEDS]
@@ -645,10 +722,110 @@ def _unpaywall(doi):
     email = os.environ.get("UNPAYWALL_EMAIL", "").strip()
     if not (email and doi):
         return []
-    r = requests.get(f"https://api.unpaywall.org/v2/{doi}", params={"email": email}, timeout=TIMEOUT)
-    if r.status_code != 200:
+    r = None
+    for _ in range(2):   # Unpaywall can be slow: a longer wait and one more try
+        try:
+            r = requests.get(f"https://api.unpaywall.org/v2/{doi}", params={"email": email}, timeout=60)
+            break
+        except requests.RequestException:
+            time.sleep(2)
+    if r is None or r.status_code != 200:
         return []
     return [loc["url_for_pdf"] for loc in r.json().get("oa_locations") or [] if loc.get("url_for_pdf")]
+
+
+def _acl_pdf(acl_id):
+    return f"https://aclanthology.org/{acl_id}.pdf"
+
+
+def _from_page(url) -> list:
+    """The PDF behind a landing page whose address shows it: ACL Anthology and arXiv pages."""
+    m = re.search(r"aclanthology\.org/([\w.\-]+?)/?$", url or "") or re.search(r"aclweb\.org/anthology/([\w.\-]+?)/?$", url or "")
+    if m:
+        return [_acl_pdf(m.group(1).removesuffix(".pdf"))]
+    m = re.search(r"arxiv\.org/abs/([\w.\-/]+?)(v\d+)?/?$", url or "")
+    return [f"https://arxiv.org/pdf/{m.group(1)}"] if m else []
+
+
+def _more_locations(item) -> list:
+    """Free copies the item's own links and Unpaywall miss, by DOI or else by title: Semantic Scholar's open-access
+    PDF and its ACL Anthology / arXiv ids (computational linguistics papers are free in the ACL Anthology, often
+    without a DOI), every open-access location OpenAlex knows (repositories, author copies), and CORE (aggregator
+    of institutional repositories; only with CORE_API_KEY in .env). Every PDF is still checked against the title."""
+    title, doi = item.get("title") or "", (item.get("doi") or "").lower()
+    urls = []
+    if doi.startswith("10.18653/v1/"):   # ACL Anthology DOI
+        urls.append(_acl_pdf(doi.split("/v1/", 1)[1]))
+    want = metadata.norm_title(title)
+    same = lambda t: bool(t) and metadata.norm_title(t) == want
+    # Semantic Scholar
+    headers = dict(HEADERS)
+    if os.environ.get("SEMANTIC_SCHOLAR_API_KEY"):
+        headers["x-api-key"] = os.environ["SEMANTIC_SCHOLAR_API_KEY"]
+    fields = "title,externalIds,openAccessPdf"
+    try:
+        _pace("Semantic Scholar", 1.1)
+        if doi:
+            r = requests.get(f"https://api.semanticscholar.org/graph/v1/paper/DOI:{doi}", params={"fields": fields},
+                             headers=headers, timeout=TIMEOUT)
+            papers = [r.json()] if r.status_code == 200 else []
+        else:
+            r = requests.get("https://api.semanticscholar.org/graph/v1/paper/search",
+                             params={"query": title, "limit": 3, "fields": fields}, headers=headers, timeout=TIMEOUT)
+            papers = [p for p in (r.json().get("data") or []) if same(p.get("title"))] if r.status_code == 200 else []
+        for p in papers:
+            ids = p.get("externalIds") or {}
+            if ids.get("ACL"):
+                urls.append(_acl_pdf(ids["ACL"]))
+            if ids.get("ArXiv"):
+                urls.append(f"https://arxiv.org/pdf/{ids['ArXiv']}")
+            if (p.get("openAccessPdf") or {}).get("url"):
+                urls.append(p["openAccessPdf"]["url"])
+    except (requests.RequestException, ValueError):
+        pass
+    # OpenAlex: all open-access locations, not only the best one
+    params = {"api_key": os.environ["OPENALEX_API_KEY"]} if os.environ.get("OPENALEX_API_KEY") else {}
+    try:
+        if doi:
+            r = requests.get(f"https://api.openalex.org/works/doi:{doi}", params=params, timeout=TIMEOUT)
+            works = [r.json()] if r.status_code == 200 else []
+        else:
+            r = requests.get("https://api.openalex.org/works", params={**params, "search": title, "per-page": 3},
+                             timeout=TIMEOUT)
+            works = [w for w in (r.json().get("results") or []) if same(w.get("title"))] if r.status_code == 200 else []
+        for w in works:
+            for loc in w.get("locations") or []:
+                if loc.get("pdf_url"):
+                    urls.append(loc["pdf_url"])
+                urls += _from_page(loc.get("landing_page_url"))
+    except (requests.RequestException, ValueError):
+        pass
+    # DBLP (computer science, no key): its electronic-edition links point to the ACL Anthology, arXiv ...
+    try:
+        _pace("DBLP", 1.0)
+        r = requests.get("https://dblp.org/search/publ/api", params={"q": title, "format": "json", "h": 5},
+                         headers=HEADERS, timeout=TIMEOUT)
+        hits = ((r.json().get("result") or {}).get("hits") or {}).get("hit") or [] if r.status_code == 200 else []
+        for h in hits:
+            info = h.get("info") or {}
+            if same(info.get("title")):
+                ee = info.get("ee") or []
+                for link in ([ee] if isinstance(ee, str) else ee):
+                    urls += _from_page(link)
+    except (requests.RequestException, ValueError):
+        pass
+    # CORE
+    if os.environ.get("CORE_API_KEY"):
+        try:
+            q = f'doi:"{doi}"' if doi else f'title:"{title}"'
+            r = requests.get("https://api.core.ac.uk/v3/search/works", params={"q": q, "limit": 3},
+                             headers={"Authorization": "Bearer " + os.environ["CORE_API_KEY"]}, timeout=TIMEOUT)
+            if r.status_code == 200:
+                urls += [w["downloadUrl"] for w in r.json().get("results") or [] if w.get("downloadUrl")
+                         and (doi or same(w.get("title")))]
+        except (requests.RequestException, ValueError):
+            pass
+    return list(dict.fromkeys(urls))
 
 
 def _fetch_pdf(url, title):
@@ -668,13 +845,18 @@ def _fetch_pdf(url, title):
 def download_one(item) -> dict:
     """{"ok": True, "path": ...} or {"ok": False, "reason": ...} (then the paper goes on the manual list)."""
     urls = list(dict.fromkeys((item.get("pdf_urls") or []) + (item.get("publisher_pdfs") or [])))
-    tried = 0
-    for source in (urls, None):
-        if source is None:  # nothing worked: ask Unpaywall for more locations (only with UNPAYWALL_EMAIL)
+    tried, seen = 0, set(urls)
+    for step in ("links", "unpaywall", "more"):
+        if step == "links":
+            source = urls
+        elif step == "unpaywall":  # nothing worked: ask Unpaywall for more locations (only with UNPAYWALL_EMAIL)
             try:
-                source = [u for u in _unpaywall(item.get("doi")) if u not in urls]
+                source = [u for u in _unpaywall(item.get("doi")) if u not in seen]
             except requests.RequestException:
                 source = []
+        else:   # still nothing: Semantic Scholar, ACL Anthology, arXiv, all OpenAlex locations, CORE
+            source = [u for u in _more_locations(item) if u not in seen]
+        seen.update(source)
         for url in source:
             tried += 1
             try:

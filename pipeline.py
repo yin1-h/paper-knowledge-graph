@@ -1,8 +1,11 @@
 """Processing pipeline: scan the papers folder -> look up metadata (no LLM) -> LLM extraction (Batch or now)
--> canonicalize entities -> locate source sentences -> write to the knowledge base -> align entities to
-ontologies (once per run, ontology.py)."""
+-> canonicalize entities -> locate source sentences -> count and type in-text citations (citations.py) -> write
+to the knowledge base."""
 import hashlib
 import json
+import os
+import re
+import shutil
 import threading
 import time
 import traceback
@@ -10,16 +13,20 @@ from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
 from pathlib import Path
 
+import background
 import canon
+import citations
 import embed
 import extractor
 import graphrag
+import grobid
 import kb
 import llm_local
 import metadata
-import ontology
 import search
-from locate import locate_mentions
+import segments
+import structure
+from locate import locate_mentions, mention_type
 
 # How many papers to process at the same time in "now" mode (the free tier limits requests per minute)
 EXECUTOR = ThreadPoolExecutor(max_workers=2)
@@ -33,6 +40,11 @@ _opening = threading.Event()    # set while a newly opened project is scanned an
 recent_merges = []              # recently merged synonyms, shown in the UI
 _community_lock = threading.Lock()
 started = {}                    # file hash -> start time (to show elapsed seconds)
+_quota_pause = {"until": 0.0}   # the LLM quota is used up: queued papers wait (pending) until this time
+WAITING_NOTE = "Waiting: the LLM quota is used up for today; processed automatically when it is available again"
+QUOTA_TEXT = re.compile(r"quota|rate.?limit|limit (exceeded|reached)|too many requests|messages? / ?1 ?day", re.I)
+AUTO_CHECK_S = 600              # how often waiting papers and new Zotero PDFs are checked (AUTO_PROCESS)
+QUOTA_RETRY_S = 3600            # after a quota error, the next try at the earliest
 _select_lock = threading.Lock()
 _hash_cache = {}                # (path, mtime, size) -> hash, so large files are not re-read on every scan
 
@@ -45,6 +57,43 @@ def file_hash(path) -> str:
     if key not in _hash_cache:
         _hash_cache[key] = hashlib.sha256(path.read_bytes()).hexdigest()
     return _hash_cache[key]
+
+
+# Processed PDFs that sit in the project folder itself (or in downloaded/) are moved into the folder of their main
+# role; PDFs the user put into other sub-folders stay where they are. SORT_BY_ROLE=off in .env turns this off.
+ROLE_FOLDERS = {"problem": "Problem", "theory": "Theory", "method": "Method", "benchmark": "Benchmark",
+                "review": "Review"}
+_sort_lock = threading.Lock()
+
+
+def _sort_by_role(h, roles):
+    """Move the PDF with hash h into <project>/<main role>/ (the main role is the first one the LLM gives)."""
+    if os.environ.get("SORT_BY_ROLE", "on").strip().lower() == "off" or not roles:
+        return
+    f = kb.get_file(h)
+    if not f:
+        return
+    path = Path(f["path"])
+    if path.parent.resolve() not in {kb.PAPERS_DIR.resolve(), (kb.PAPERS_DIR / "downloaded").resolve()}:
+        return
+    folder = kb.PAPERS_DIR / ROLE_FOLDERS.get(roles[0]["role"], "Other")
+    folder.mkdir(exist_ok=True)
+    dest = kb.unique_path(folder / path.name)
+    try:
+        shutil.move(path, dest)
+    except OSError:  # e.g. the PDF is open in another program: it stays where it is
+        return
+    kb.set_file(h, path=str(dest), file_name=dest.name)
+
+
+def sort_existing():
+    """Sort the processed papers that are not in a role folder yet (papers processed before roles existed
+    have none and stay until they are reprocessed)."""
+    with _sort_lock:
+        for paper in kb.list_papers():
+            p = kb.get_paper(paper["id"])
+            if p and p["file_hash"]:
+                _sort_by_role(p["file_hash"], p["metadata"].get("roles") or [])
 
 
 def scan():
@@ -118,6 +167,7 @@ def _reset(reuse_metas=None):
         try:
             scan()
             reuse(reuse_metas)
+            sort_existing()
         finally:
             _opening.clear()
         ensure_index()
@@ -223,7 +273,6 @@ def move_to_new_project(name: str, items: list, parent: str = ""):
     # 3. Rebuild the old project's graph-wide data, then open the new project and carry the results over
     try:
         graphrag.update_node_vectors()
-        graphrag.refresh_communities()
     except Exception:
         traceback.print_exc()
     project = projects.create(name.strip(), target)
@@ -286,6 +335,7 @@ def status() -> dict:
 def update(mode: str, hashes=None) -> int:
     """Process pending / failed PDFs: all of them, or only those in `hashes` (selected in the UI).
     mode = "batch" (half price, up to 24 h) or "now". Returns the number of papers."""
+    sort_existing()
     scan()
     with _select_lock:  # so a double click does not submit the same paper twice
         files = kb.list_files("pending", "error")
@@ -342,26 +392,103 @@ def _run_update(hashes, mode):
             except Exception as e:
                 traceback.print_exc()
                 notice["text"] = f"Submitting the Batch failed ({type(e).__name__}: {e}); switched to processing now."
+    structs = _label_first(hashes, apis) if extractor.input_mode() == "text" else {}
     for h in hashes:
         kb.set_file(h, status="processing", note="Queued...")
-        EXECUTOR.submit(_process_now, h, apis[h])
+        EXECUTOR.submit(_process_now, h, apis[h], structs.get(h))
 
 
-def _process_now(h, api):
+def _label_first(hashes, apis) -> dict:
+    """Text input (Claude / OpenAI): read the structure of the new papers and label their sections on the
+    literature level (segments.label_files: approaches, roles, sections no approach needs) BEFORE the extraction,
+    so the extraction reads only the sections that are needed. Returns {hash: structure}."""
+    for h in hashes:
+        kb.set_file(h, status="processing", note="Reading the structure of the paper (sections, paragraphs, figures)...")
+    structs = dict(zip(hashes, ThreadPoolExecutor(max_workers=4).map(lambda h: _parse(kb.pdf_path(h)), hashes)))
+    items = {h: {"title": apis[h].get("title") or kb.pdf_path(h).stem, "struct": structs[h]} for h in hashes}
+    try:
+        segments.label_files(items, on_status=lambda text: [kb.set_file(h, note=text) for h in hashes])
+    except Exception:
+        traceback.print_exc()   # the extraction then skips only what the rules skip
+    return structs
+
+
+def _process_now(h, api, struct=None):
     """Read one paper and write it to the knowledge base right away. Synonyms are merged once for the whole
     run when every paper is done (finish_when_idle), not after each paper: that saves about one LLM request
-    and up to a minute per paper."""
+    and up to a minute per paper. struct: the paper's structure when it was read before (text input)."""
     global _canon_pending
+    if time.time() < _quota_pause["until"]:   # the quota ran out while this paper was queued: it waits
+        kb.set_file(h, status="pending", note=WAITING_NOTE)
+        started.pop(h, None)
+        finish_when_idle()
+        return
     started[h] = time.time()
     try:
-        data = kb.pdf_path(h).read_bytes()
-        llm = extractor.extract_paper(data, **_needs(api), on_status=lambda text: kb.set_file(h, note=text))
-        ingest(h, combine(api, llm))
+        path = kb.pdf_path(h)
+        text = None
+        if extractor.input_mode() == "text":   # Claude / OpenAI: the paper's text costs less than the PDF
+            if struct is None:
+                kb.set_file(h, note="Reading the structure of the paper (sections, paragraphs, figures)...")
+                struct = _parse(path)
+            text = paper_text(struct, **_needs(api), seg=segments.pending(h)) if struct else None
+        llm = extractor.extract_paper(path.read_bytes(), **_needs(api), on_status=lambda text: kb.set_file(h, note=text),
+                                      label=path.name, text=text)
+        ingest(h, combine(api, llm), struct=struct)
         _canon_pending = True
     except Exception as e:
-        traceback.print_exc()
-        _fail(h, e)
+        if isinstance(e, extractor.QuotaUsedUp) or QUOTA_TEXT.search(str(e)):
+            # not a problem of this paper: it and the papers still queued wait until the quota is back
+            _quota_pause["until"] = time.time() + QUOTA_RETRY_S
+            kb.set_file(h, status="pending", note=WAITING_NOTE)
+            started.pop(h, None)
+            print(f"LLM quota used up; waiting papers are tried again from {time.strftime('%H:%M', time.localtime(_quota_pause['until']))}")
+        else:
+            traceback.print_exc()
+            _fail(h, e)
     finish_when_idle()
+
+
+def waiting_papers() -> list:
+    """Hashes of the papers that wait for processing: new PDFs (pending) and papers stopped by a used-up quota."""
+    return [f["hash"] for f in kb.list_files("pending", "error")
+            if f["status"] == "pending" or QUOTA_TEXT.search(f.get("note") or "")]
+
+
+def auto_process_loop():
+    """AUTO_PROCESS (on by default): every AUTO_CHECK_S, process the waiting papers of the current project - new
+    PDFs in its folder and papers stopped because the daily LLM quota was used up - when nothing else runs and no
+    quota error happened in the last QUOTA_RETRY_S. A still used-up quota costs one failed request per try."""
+    import projects
+    import zotero_import
+    import zotero_sync
+    time.sleep(60)
+    while True:
+        try:
+            if kb.DB_PATH and not busy():
+                # the project's papers as items of its Zotero collection (zotero_sync.py; with ZOTERO_API_KEY)
+                try:
+                    added = zotero_sync.sync_project(projects.current.get("name"))
+                    if added:
+                        print(f"Added {added} paper(s) to the Zotero collection")
+                except Exception as e:
+                    print(f"Zotero sync skipped ({type(e).__name__}: {str(e)[:120]})")
+            if os.environ.get("AUTO_PROCESS", "on").strip().lower() != "off" and kb.DB_PATH and \
+                    time.time() >= _quota_pause["until"] and not busy():
+                # PDFs saved into the Zotero collection named like the project (zotero_import.py)
+                import discover
+                new = zotero_import.import_new(projects.current.get("name"), kb.PAPERS_DIR,
+                                               wanted=discover.list_manual())   # papers the project still wants
+                if new:
+                    print(f"Copied {len(new)} new PDF(s) from Zotero")
+                scan()
+                todo = waiting_papers()
+                if todo:
+                    print(f"Processing {len(todo)} waiting paper(s) automatically")
+                    update("now", todo)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(AUTO_CHECK_S)
 
 
 def _fail(h, e):
@@ -444,11 +571,13 @@ def combine(api: dict, llm: dict) -> dict:
     databases, with the importance judged by the LLM."""
     meta = {k: api[k] for k in ("title", "authors", "year", "venue", "doi", "arxiv_id", "abstract",
                                 "citations", "meta_source")}
+    meta.update(work_type=api.get("work_type", ""), source_type=api.get("source_type", ""))  # for FaBiO
     if not api["found"] and llm.get("title"):
         meta["title"] = llm["title"]
     for k in ("summary", "research_field", "problem", "keywords", "methods", "entities", "contributions",
               "key_findings", "limitations", "relations", "entity_mentions"):
         meta[k] = llm[k]
+    meta["roles"] = llm.get("roles", [])
 
     refs = [dict(r) for r in api["references"]] or \
         [{**r, "citation_count": None} for r in llm.get("references", [])]
@@ -458,6 +587,17 @@ def combine(api: dict, llm: dict) -> dict:
             match = {"title": key["title"], "authors": "", "year": "", "citation_count": None}
             refs.append(match)
         match["importance"], match["reason"] = key["importance"], key["reason"]
+    # A relation that rests on a cited work points to that reference (same title, so the same graph node)
+    for rel in meta["relations"]:
+        title = (rel.get("reference") or "").strip()
+        if not title:
+            rel["reference"] = ""
+            continue
+        match = next((r for r in refs if _similar(r["title"], title)), None)
+        if match is None:
+            match = {"title": title, "authors": "", "year": "", "citation_count": None}
+            refs.append(match)
+        rel["reference"] = match["title"]
     for r in refs:
         r.setdefault("importance", "normal")
         r.setdefault("reason", "")
@@ -465,13 +605,24 @@ def combine(api: dict, llm: dict) -> dict:
     return meta
 
 
-def ingest(h, meta: dict):
-    """meta: metadata and LLM content already combined and canonicalized."""
+def ingest(h, meta: dict, struct=None):
+    """meta: metadata and LLM content already combined and canonicalized; struct: the paper's structure when it
+    was already read for the extraction (text input)."""
     meta = kb.with_defaults(meta)
+    with _sort_lock:  # before the PDF is opened for indexing (Windows cannot move an open file)
+        _sort_by_role(h, meta["roles"])
     f = kb.get_file(h)
     kb.set_file(h, note="Locating source sentences in the PDF...")
     mentions = locate_mentions(f["path"], meta, kb.node_id)
+    kb.set_file(h, note="Reading the structure of the paper (sections, paragraphs, figures)...")
+    struct = parse_structure(f["path"], meta, struct)
+    for m in mentions:
+        m["loc"]["pos"] = _position(struct, m["loc"], m["quote"])
+    annotate_citations(f["path"], meta, on_status=lambda text: kb.set_file(h, note=text), struct=struct)
     pid = kb.add_paper(meta, f["file_name"], h, mentions)
+    if struct:
+        kb.set_structure(pid, struct)
+    segments.adopt(h, pid)   # literature-layer labels made before the extraction (text input)
     search.index_paper(pid, h, f["path"])  # bottom layer: paragraphs + full-text index
     graphrag.index_paper(pid, on_status=lambda text: kb.set_file(h, note=text))  # chunk vectors + graph<->chunk pointers
     kb.set_file(h, status="done", note="")
@@ -524,8 +675,8 @@ def finish_when_idle():
                 _merge_synonyms()
             except Exception:
                 traceback.print_exc()
-        link_ontologies()
-        graphrag.refresh_communities(on_status=lambda text: index_status.update(text=text))
+        label_segments()
+        classify_background()
     except graphrag.Stopped:
         pass
     except Exception:
@@ -552,27 +703,245 @@ def backfill_percentiles():
         kb.update_reference_ranks(p["id"], meta)
 
 
-def link_ontologies():
-    """Align entities to ontology terms (only entities not looked up yet need the network; at most one LLM
-    request for uncertain matches), rebuild the ontology layer of the graph and give new class nodes vectors."""
+def parse_structure(path, meta, struct=None):
+    """The paper's structure (DoCO / DEO, structure.py), its FaBiO type and the version of this PDF (stored in
+    meta). Returns the structure (struct when it was read already), or None if the PDF could not be read."""
     try:
-        counts = ontology.link_all(on_status=lambda text: index_status.update(text=text), stop=graphrag.STOP.is_set)
-        if counts:
-            graphrag.update_node_vectors()
-            print("Ontology alignment:", counts)
+        meta["fabio_type"] = metadata.fabio_type(meta)
+        meta["version"] = metadata.version_of(metadata.read_front(path)["front"], meta)
+        return struct or structure.parse(path)
+    except Exception as e:
+        print(f"Structure not read ({type(e).__name__}: {str(e)[:150]})")
+        return None
+
+
+def _parse(path):
+    try:
+        return structure.parse(path)
+    except Exception as e:
+        print(f"Structure not read ({type(e).__name__}: {str(e)[:150]})")
+        return None
+
+
+MIN_TEXT = 3000   # characters; less (a scanned PDF, a poster) and the PDF itself is sent
+
+
+def paper_text(struct, need_refs=False, need_title=False, seg=None) -> str | None:
+    """The text the extraction model reads instead of the PDF (extractor.input_mode() "text"): the paragraphs and
+    figure / table captions in reading order, with [Page n] where a PDF page begins and ## section headings.
+    Left out: the sections the literature layer skips by rule (references, acknowledgements, author information,
+    front matter ...), except the references when the databases have no reference list (need_refs) and the front
+    matter when they do not know the paper (need_title); and, when the paper was labelled before (seg, from
+    segments.label_files), the sections no approach needs (proofs, instrument lists ...). None when too little
+    text is left (e.g. a scanned PDF); the PDF is sent then."""
+    keep_roles = {"doco:Bibliography"} if need_refs else set()
+    if need_title:
+        keep_roles.add("doco:FrontMatter")
+    skip = set()
+    units = (seg or {}).get("units") or segments.by_rule(struct)
+    for u in units.values():
+        roles = set(struct["sections"][u["section"]].get("roles") or [])
+        if u["how"] in ("skip", "unneeded") and not roles & keep_roles:
+            skip.add(u["section"])
+    body = sum(len(p["text"]) for p in struct["paragraphs"] if p["kind"] == "paragraph" and p["section"] not in skip)
+    if body < MIN_TEXT:
+        # a mis-read heading can put the whole body under a skipped title (ACS "Cite This:" box, "Keywords"):
+        # skip then only what the rhetorical role says is not body text (references, author information ...)
+        skip = {s["n"] for s in struct["sections"]
+                if set(s.get("roles") or []) & segments.SKIP and not set(s.get("roles") or []) & keep_roles}
+    out, page, section = [], None, None
+    for p in struct["paragraphs"]:
+        if p["kind"] not in ("paragraph", "caption") or p["section"] in skip or not (p.get("text") or "").strip():
+            continue
+        pg = min((x["page"] for x in p.get("parts") or []), default=page)
+        if pg is not None and pg != page:
+            out.append(f"\n[Page {pg + 1}]")
+            page = pg
+        if p["section"] != section:
+            section = p["section"]
+            s = struct["sections"][section] if section is not None and section < len(struct["sections"]) else None
+            if s and (s.get("title") or "").strip():
+                out.append(f"## {(s.get('number', '') + ' ' + s['title']).strip()}")
+        out.append(p["text"].strip())
+    text = "\n".join(out).strip()
+    body = sum(len(p["text"]) for p in struct["paragraphs"] if p["kind"] == "paragraph" and p["section"] not in skip)
+    return text if body >= MIN_TEXT else None
+
+
+def _position(struct, loc, quote):
+    """Position of a located sentence (loc from locate.py) in the paper structure."""
+    if not struct:
+        return None
+    rects = [] if loc.get("approx") else (loc.get("sentence") or loc.get("paragraph") or [])
+    return structure.position(struct, loc.get("page", 0), rects, quote)
+
+
+def backfill_structure():
+    """Papers stored before the structure was read (or by an older version, or by the rules while GROBID was not
+    running): read it (no LLM), give their evidence sentences and citing sentences a position, and look up their
+    FaBiO type (OpenAlex, by DOI) and PDF version."""
+    with kb._connect() as conn:
+        done = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT paper_id, json FROM structure")}
+        labels = {r[0]: r[1] for r in conn.execute("SELECT id, label FROM nodes")}
+    for p in kb.list_papers():
+        if graphrag.STOP.is_set():
+            return
+        old = done.get(p["id"]) or {}
+        if old.get("version") == structure.VERSION and not (
+                old.get("parser") == "rules" and not old.get("grobid_error") and grobid.available()):
+            continue   # current; parsed by the rules only because GROBID was not running: parsed again now
+        paper = kb.get_paper(p["id"])
+        meta = paper["metadata"]
+        f = kb.get_file(paper["file_hash"])
+        if not f or not os.path.exists(f["path"]):
+            continue
+        index_status["text"] = f"Reading the structure of: {meta.get('title', '')[:60]}"
+        if meta.get("doi") and "work_type" not in meta:
+            found = metadata.work_type(meta["doi"])
+            if found:
+                meta["work_type"], meta["source_type"] = found
+        struct = parse_structure(f["path"], meta)
+        if not struct:
+            continue
+        with kb._connect() as conn:
+            rows = conn.execute("SELECT rowid, ref, quote, loc_json FROM mentions WHERE paper_id=?",
+                                (p["id"],)).fetchall()
+        updates = []
+        for r in rows:
+            loc = json.loads(r["loc_json"])
+            loc["pos"] = _position(struct, loc, r["quote"])
+            if "|" not in r["ref"] and r["ref"] in labels:
+                loc["mito"] = mention_type(labels[r["ref"]], r["quote"])
+            updates.append((r["rowid"], loc))
+        kb.update_mention_positions(p["id"], updates)
+        citations.add_positions(meta.get("references") or [], struct)
+        kb.update_reference_citations(p["id"], meta)
+        kb.set_structure(p["id"], struct)
+
+
+def label_segments():
+    """Literature layer (segments.py): the approaches, what each new paper offers them and which of its sections
+    serve which approach and role - by rule, plus one LLM request per group of up to 15 related papers. Papers
+    labelled before their extraction (text input) are done already. Papers whose request failed are tried again."""
+    try:
+        counts = segments.label_all(on_status=lambda text: index_status.update(text=text))
+        if counts.get("papers"):
+            print("Segments:", counts)
     except Exception:
         traceback.print_exc()
 
 
+def classify_background():
+    """Put the material / concept / condition entities into the ontology classes of the project's questions
+    (background.py; only entities not classified for the current set of classes; at most a few LLM requests)."""
+    try:
+        counts = background.classify(on_status=lambda text: index_status.update(text=text))
+        if counts.get("entities"):
+            print("Background classes:", counts)
+    except Exception:
+        traceback.print_exc()
+
+
+def _paper_of_ref(ref):
+    """The knowledge-base paper a reference points to: by DOI first (titles differ in small ways, e.g. a lost
+    hyphen: "Ethylvs." / "Ethyl‐ vs."), else by title."""
+    doi = (ref.get("doi") or "").strip().lower()
+    if doi:
+        with kb._connect() as conn:
+            row = conn.execute("SELECT id FROM papers WHERE lower(doi)=?", (doi,)).fetchone()
+        if row:
+            return kb.get_paper(row["id"])
+    paper = kb.get_paper(kb.node_id("paper", ref.get("title") or ""))
+    if paper:
+        return paper
+    compact = lambda t: re.sub(r"[\W_]+", "", (t or "").lower())   # spaces and punctuation left out
+    key = compact(ref.get("title"))
+    if len(key) >= 30:
+        for p in kb.list_papers():
+            if compact(p["title"]) == key:
+                return kb.get_paper(p["id"])
+    return None
+
+
+def _findings(ref):
+    """The findings of a cited paper that is itself in the knowledge base (for citation statements)."""
+    paper = _paper_of_ref(ref)
+    if not paper:
+        return []
+    meta = paper["metadata"]
+    return list(meta.get("key_findings") or []) + list(meta.get("contributions") or [])[:3]
+
+
+def _cited_in_kb(meta) -> list:
+    """Ids of the cited papers that are in the knowledge base with findings (their claims can be linked)."""
+    out = set()
+    for ref in meta.get("references") or []:
+        paper = _paper_of_ref(ref) if ref.get("contexts") else None
+        if paper and _findings(ref):
+            out.add(paper["id"])
+    return sorted(out)
+
+
+def annotate_citations(path, meta, on_status=lambda text: None, llm=True, struct=None) -> bool:
+    """In-text citation counts and citing sentences (C4O) and citation types (CiTO) of meta["references"].
+    Returns False when the LLM step failed (no model / quota): counts are kept, the types are tried again later."""
+    try:
+        citations.annotate(path, meta, on_status=on_status, llm=llm, struct=struct, claims_of=_findings)
+        if llm:   # which cited papers were in the knowledge base (with findings) when the claims were linked
+            meta["claims_from"] = _cited_in_kb(meta)
+        return True
+    except Exception as e:
+        print(f"Citation types not added ({type(e).__name__}: {str(e)[:150]})")
+        return False
+
+
+def backfill_citations():
+    """Papers processed before in-text citations were counted: count them in the PDF and type them (1 LLM request
+    per paper). After 3 LLM failures in a row (no model, quota used up) only the counting goes on; the types are
+    added on a later start."""
+    failures = 0
+    for p in kb.list_papers():
+        if graphrag.STOP.is_set():
+            return
+        paper = kb.get_paper(p["id"])
+        meta = paper["metadata"]
+        llm = failures < 3
+        # also again when papers it cites were added since its claims were linked (a paper processed before the
+        # papers it cites, e.g. in a full rebuild, could link none)
+        new_cited = not set(_cited_in_kb(meta)) <= set(meta.get("claims_from") or [])
+        if meta.get("in_text_version") == citations.VERSION and \
+                (not llm or meta.get("cito_version") == citations.CITO_VERSION and not new_cited):
+            continue
+        if llm and new_cited:
+            meta.pop("cito_version", None)   # citations.annotate types the sentences again
+        f = kb.get_file(paper["file_hash"])
+        if not f or not os.path.exists(f["path"]):
+            continue
+        index_status["text"] = f"Counting in-text citations: {meta.get('title', '')[:60]}"
+        ok = annotate_citations(f["path"], meta, on_status=lambda text: index_status.update(text=text), llm=llm,
+                                struct=kb.get_structure(p["id"]))
+        failures = 0 if ok and llm else failures + (not ok)
+        kb.update_reference_citations(p["id"], meta)
+
+
 def ensure_index():
-    """Runs in the background on start: build missing chunk vectors, pointers, ontology links and topic
-    communities."""
+    """Runs in the background on start: count in-text citations of older papers, build missing chunk vectors,
+    pointers and topic communities."""
     with _community_lock:
         try:
             backfill_percentiles()
         except Exception:
             traceback.print_exc()
-        link_ontologies()
+        try:
+            backfill_structure()
+        except Exception:
+            traceback.print_exc()
+        try:
+            backfill_citations()
+        except Exception:
+            traceback.print_exc()
+        label_segments()
+        classify_background()
         try:
             graphrag.ensure_all(on_status=lambda text: index_status.update(text=text))
         except graphrag.Stopped:

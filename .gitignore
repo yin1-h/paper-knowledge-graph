@@ -19,3 +19,7 @@ __pycache__/
 # benchmark data and runs (downloaded / regenerated)
 benchmarks/data/
 benchmarks/runs/
+grounding_cache.json
+benchmarks/runs_before/
+# program log when started in the background
+paperkg_server.log*

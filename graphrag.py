@@ -9,13 +9,13 @@ Two layers, each anchoring the other:
 Retrieval (retrieve):
   1. Entity anchoring: entities whose name occurs in the question + entities whose vector is closest
   2. Subgraph expansion: follow semantic relations 1-2 hops from the anchors ("structured relation paths")
-  3. Community summaries: the graph is split into topic communities, each with an LLM-written summary
-     (like Microsoft GraphRAG), useful for broad questions
+  3. Approaches: the research approaches of the project (segments.py, the literature layer) closest to the
+     question, with their descriptions, as an overview for broad questions (they replaced the topic communities
+     with LLM summaries, which on a project of a dozen papers were one paper each)
   4. Back to the source: follow the pointers of the subgraph's nodes / edges back to their chunks and fuse
      them with vector search and keyword search (Reciprocal Rank Fusion)
   5. Focus sentence: inside every chunk found, the sentence closest to the question, located in the PDF
 """
-import hashlib
 import json
 import re
 import threading
@@ -27,11 +27,10 @@ import kb
 import locate
 import search
 
-SEMANTIC_TYPES = {"method", "task", "dataset", "metric", "result", "material", "condition", "concept", "keyword", "field",
-                  "class"}  # class = ontology class (ontology.py)
+SEMANTIC_TYPES = {"method", "task", "theory", "dataset", "metric", "result", "material", "condition", "concept", "keyword",
+                  "field"}
 STRUCTURAL = {"authored", "affiliated_with", "published_in", "cites", "in_field", "has_keyword"}  # not followed when expanding
 MAX_NAME_LINKS = 40     # at most this many chunks per entity and paper (by name; ranked by relevance at query time)
-MAX_SUMMARIES_PER_RUN = 12
 ANCHOR_MIN_SIMILARITY = 0.6  # BGE query <-> entity similarity needed to anchor an entity by meaning
 # Passages less similar to the question than this are dropped (measured with BGE: passages that answer a question
 # score about 0.69-0.82, off-topic questions 0.39-0.58), so an off-topic question returns nothing instead of
@@ -126,8 +125,8 @@ def _check_stop():
 
 
 def ensure_all(on_status=lambda text: None):
-    """On start: fill in missing full-text indexes, vectors and pointers, then update topic communities.
-    If the embedding model changed, all vectors are rebuilt."""
+    """On start: fill in missing full-text indexes, vectors and pointers. If the embedding model changed, all vectors
+    are rebuilt."""
     embed.ensure_model_version()
     search.ensure_index()
     with kb._connect() as conn:
@@ -138,87 +137,11 @@ def ensure_all(on_status=lambda text: None):
             _check_stop()
             index_paper(pid, on_status)
     update_node_vectors()
-    refresh_communities(on_status)
 
 
 def _papers_with_vectors():
     with kb._connect() as conn:
         return {r[0] for r in conn.execute("SELECT DISTINCT paper_id FROM vectors WHERE kind='chunk'")}
-
-
-# ================= Topic communities (community summaries) =================
-
-def _semantic_graph(graph):
-    import networkx as nx
-    keep = {n["id"]: n for n in graph["nodes"]
-            if n["type"] in SEMANTIC_TYPES - {"keyword", "field"} or (n["type"] == "paper" and n.get("in_kb"))}
-    g = nx.Graph()
-    g.add_nodes_from(keep)
-    for e in graph["edges"]:
-        if e["relation"] not in STRUCTURAL and e["source"] in keep and e["target"] in keep:
-            g.add_edge(e["source"], e["target"])
-    return g, keep
-
-
-SUMMARY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["title", "summary"],
-                  "properties": {"title": {"type": "string", "description": "3-8 word topic title"},
-                                 "summary": {"type": "string", "description": "3-5 sentence summary"}}}
-
-
-def refresh_communities(on_status=lambda text: None):
-    """Split the graph into topic communities (Louvain). Communities whose members changed get a new LLM
-    summary; unchanged ones keep theirs (no quota spent twice)."""
-    import networkx as nx
-    graph = kb.get_graph()
-    g, keep = _semantic_graph(graph)
-    if g.number_of_nodes() == 0:
-        return
-    groups = [sorted(c) for c in nx.community.louvain_communities(g, seed=42) if len(c) >= 3]
-    groups.sort(key=len, reverse=True)
-    with kb._connect() as conn:
-        old = {r["signature"]: dict(r) for r in conn.execute("SELECT * FROM communities")}
-    labels = {n["id"]: n["label"] for n in graph["nodes"]}
-    rows, written = [], 0
-    for i, members in enumerate(groups):
-        sig = hashlib.sha1("|".join(members).encode()).hexdigest()
-        prev = old.get(sig)
-        title, summary = (prev["title"], prev["summary"]) if prev else ("", "")
-        if not summary and written < MAX_SUMMARIES_PER_RUN:
-            _check_stop()  # stopped: the old communities stay; they are rewritten next time
-            on_status(f"Writing topic summaries ({i + 1}/{len(groups)})...")
-            try:
-                title, summary = _summarize(members, graph, labels)
-                written += 1
-            except Exception:  # quota used up / network problem: use member names as title, summarise next time
-                pass
-        if not title:
-            title = " / ".join(labels[m] for m in members[:3])
-        rows.append((i, json.dumps(members), title, summary, sig))
-    with kb._lock, kb._connect() as conn:
-        conn.execute("DELETE FROM communities")
-        conn.executemany("INSERT INTO communities VALUES (?,?,?,?,?)", rows)
-    embed.delete("community")
-    embed.save("community", [r[0] for r in rows], embed.encode([f"{r[2]}. {r[3]}" for r in rows]))
-
-
-def _summarize(members, graph, labels):
-    ms = set(members)
-    facts = [f"{labels[e['source']]} --{e['relation']}--> {labels[e['target']]}"
-             for e in graph["edges"] if e["source"] in ms and e["target"] in ms and e["relation"] not in STRUCTURAL]
-    nodes = {n["id"]: n for n in graph["nodes"]}
-    entities = [f"- {_node_text(nodes[m])}" for m in members[:40]]
-    prompt = ("These entities and relations form one topic cluster of a research knowledge graph.\n"
-              "Write a short title and a 3-5 sentence summary of what this cluster is about, "
-              "using only the information below.\n\nEntities:\n" + "\n".join(entities) +
-              "\n\nRelations:\n" + "\n".join(facts[:60]))
-    out = json.loads(extractor.generate_text(prompt, json_schema=SUMMARY_SCHEMA, task="topics"))
-    return out["title"], out["summary"]
-
-
-def list_communities():
-    with kb._connect() as conn:
-        return [{"id": r["id"], "members": json.loads(r["members_json"]), "title": r["title"], "summary": r["summary"]}
-                for r in conn.execute("SELECT * FROM communities ORDER BY id")]
 
 
 # ================= Retrieval =================
@@ -246,7 +169,7 @@ def _chunks_by_id(ids):
                                 FROM passages JOIN papers ON papers.id = passages.paper_id
                                 WHERE passages.rowid IN ({','.join('?' * len(ids))})""", ids).fetchall()
     by_id = {r["id"]: search._row(r) for r in rows}
-    return [by_id[i] for i in ids if i in by_id]
+    return kb.add_positions([by_id[i] for i in ids if i in by_id])
 
 
 def _sentences(text: str) -> list:
@@ -314,13 +237,18 @@ def retrieve(question: str, k_chunks=10) -> dict:
             break
     sub_edges = sorted(sub_edges, key=lambda e: e["hop"])[:40]
 
-    # 3. Communities: those closest to the question + those containing an anchor
-    communities = list_communities()
-    picked = {c for c, s in embed.nearest("community", qv, k=2, min_score=0.5)}
-    for c in communities:
-        if set(c["members"]) & set(anchors):
-            picked.add(str(c["id"]))
-    comms = [c for c in communities if str(c["id"]) in picked][:3]
+    # 3. Approaches of the project closest to the question (an overview for broad questions)
+    comms = []
+    try:
+        import segments
+        approaches = segments.approaches()
+        if approaches:
+            vecs = embed.encode([f"{a['name']}: {a['description']}" for a in approaches])
+            sims = vecs @ qv
+            comms = [{"id": i, "title": approaches[i]["name"], "summary": approaches[i]["description"]}
+                     for i in sims.argsort()[::-1][:2] if sims[i] >= 0.5]
+    except Exception:   # no literature layer yet
+        comms = []
 
     # 4. Back to the source + Reciprocal Rank Fusion
     graph_score = defaultdict(float)
@@ -372,7 +300,7 @@ def retrieve(question: str, k_chunks=10) -> dict:
         "paths": [{"source": label(e["source"]), "relation": e["relation"], "target": label(e["target"]),
                    "source_id": e["source"], "target_id": e["target"]} for e in sub_edges],
         "subgraph": sorted(seen & set(nodes)),
-        "communities": [{"id": c["id"], "title": c["title"], "summary": c["summary"]} for c in comms],
+        "communities": comms,   # approaches of the project (key kept for the UI and agent.py)
         "chunks": chunks,
         "best_similarity": round(max((v for k, v in full_sim.items() if paper_of.get(int(k)) in active), default=0), 3),
     }

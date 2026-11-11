@@ -25,6 +25,7 @@ import embed  # noqa: E402
 import graphrag  # noqa: E402
 import kb  # noqa: E402
 import projects  # noqa: E402
+import structure  # noqa: E402
 
 mcp = MCPServer(
     "paper-kg",
@@ -33,7 +34,8 @@ mcp = MCPServer(
         "folder of PDFs with its own knowledge graph. Start with list_projects. Ground every claim in the tools' "
         "output and cite papers by title (and page for passages); say so when the library has nothing on a point. "
         "To suggest new research tasks, combine: research_gaps (stated limitations / open problems), "
-        "method_coverage (which methods were tried on which tasks and datasets, and what is missing), list_topics, "
+        "method_coverage (which methods were tried on which tasks and datasets, and what is missing), "
+        "problem_method_map (which method addresses which problem and which theory it rests on), list_approaches, "
         "and find_passages to back each idea with evidence."),
 )
 
@@ -109,45 +111,74 @@ def list_projects() -> dict:
 @mcp.tool()
 def list_papers(project: str = "") -> dict:
     """All papers of a project (default: the program's current project): title, year, venue, citations, the
-    research problem and a short summary."""
+    roles the paper plays (problem / theory / method / benchmark / review, one or more), the research problem
+    and a short summary."""
     with _quiet():
         name = _open(project)
         rows = [{"title": p["title"], "year": p["year"], "venue": p["venue"], "citations": p["citation_count"],
+                 "roles": [r["role"] for r in p["meta"].get("roles", [])],
                  "problem": p["meta"].get("problem", ""), "summary": p["meta"].get("summary", "")}
                 for p in _papers()]
     return {"project": name, "papers": sorted(rows, key=lambda r: str(r["year"] or ""), reverse=True)}
 
 
 @mcp.tool()
+def trace_method_steps(paper: str, method: str, project: str = "", add_missing: bool = False) -> dict:
+    """Where the details of each step of a paper's method are: for every step, the paper's sentences that describe
+    it (page, section), the works those sentences cite (CiTO type, e.g. usesMethodIn) and, for cited works in the
+    library, their sentences on the step - up to two citation hops. Use it before writing code for a step that the
+    paper describes only briefly. Cited works missing from the library are listed; add_missing=True puts them on
+    the project's download list (picked up from Zotero or downloaded when free)."""
+    import steptrace
+    with _quiet():
+        name = _open(project)
+        p = _find_paper(paper)
+        out = steptrace.trace_method(p["id"], method, add_missing=add_missing)
+    return {"project": name, **out}
+
+
+@mcp.tool()
 def get_paper(paper: str, project: str = "") -> dict:
     """Everything stored about one paper (match by title or part of it): summary, problem, methods with key idea
-    and steps, contributions, key findings, limitations, key references and why they matter."""
+    and steps, contributions, key findings, limitations, its type (FaBiO) and the version of the PDF, its outline
+    (sections with their rhetorical roles), and the key references: why they matter, how often the
+    paper cites each in its text, its citation types (CiTO, e.g. usesMethodIn) and a sentence that cites it."""
     with _quiet():
         name = _open(project)
         p = _find_paper(paper)
         m = p["meta"]
     return {
         "project": name, "title": p["title"], "year": p["year"], "venue": p["venue"], "doi": m.get("doi"),
+        "type": m.get("fabio_type"), "pdf_version": (m.get("version") or {}).get("label"),
+        "outline": [f"{'  ' * (s['level'] - 1)}{(s['number'] + ' ' + s['title']).strip()}"
+                    + (f" [{', '.join(r.split(':')[1] for r in s['roles'])}]" if s["roles"] else "")
+                    for s in structure.outline(kb.get_structure(p["id"]) or {})],
         "citations": p["citation_count"], "file": p["file_name"],
         **{k: m.get(k) for k in ("summary", "research_field", "problem", "contributions", "key_findings",
                                  "limitations", "keywords")},
+        "roles": [{k: r.get(k) for k in ("role", "reason", "evidence", "page")} for r in m.get("roles", [])],
         "methods": [{k: x.get(k) for k in ("name", "emphasis", "key_idea", "steps")} for x in m.get("methods", [])],
         "entities": [f"{e['name']} ({e['type']})" for e in m.get("entities", [])],
-        "key_references": [{"title": r["title"], "importance": r.get("importance"), "reason": r.get("reason")}
-                           for r in m.get("references", []) if r.get("importance", "normal") != "normal"],
+        "key_references": [{"title": r["title"], "importance": r.get("importance"), "reason": r.get("reason"),
+                            "cited_in_text": r.get("in_text"), "cito": r.get("cito") or [],
+                            "cited_in": (r.get("contexts") or [{}])[0].get("text")}
+                           for r in sorted(m.get("references", []), key=lambda r: -(r.get("in_text") or 0))
+                           if r.get("importance", "normal") != "normal" or (r.get("in_text") or 0) >= 3][:25],
     }
 
 
 @mcp.tool()
 def find_passages(question: str, project: str = "", k: int = 8) -> dict:
     """Search the PDFs of a project for the paragraphs that answer a question (graph + vector + keyword
-    retrieval, local, no LLM). Returns ranked passages with paper title, page and text. Questions in English."""
+    retrieval, local, no LLM). Returns ranked passages with paper title, page, position in the paper (section and its
+    rhetorical role, paragraph number) and text. Questions in English."""
     with _quiet():
         name = _open(project)
         r = graphrag.retrieve(question.strip(), k_chunks=max(1, min(k, 20)))
     return {
         "project": name,
-        "passages": [{"n": i + 1, "paper": c["title"], "page": c["page"] + 1, "text": c["text"],
+        "passages": [{"n": i + 1, "paper": c["title"], "page": c["page"] + 1,
+                      "position": (c.get("pos") or {}).get("label"), "text": c["text"],
                       "best_sentence": c.get("focus", ""), "similarity": round(c.get("similarity", 0), 2)}
                      for i, c in enumerate(r["chunks"])],
         "related_entities": [a["label"] for a in r["anchors"]],
@@ -158,9 +189,10 @@ def find_passages(question: str, project: str = "", k: int = 8) -> dict:
 
 @mcp.tool()
 def explore_entity(name: str, project: str = "") -> dict:
-    """A method, task, dataset, metric, material, concept or ontology class in the knowledge graph: its
-    description, its standard ontology term (ChEBI, RXNO, MOP, UO, ...) if one was found, and every relation to
-    other entities (including is_a to ontology classes), with the papers that state it."""
+    """A method, task, dataset, metric, material or concept in the knowledge graph: its description, every relation
+    to other entities with the papers that state it, and where the papers mention it (sentence, position in the
+    paper such as "2 Methods > paragraph 3 > sentence 2" or "Figure 3 > caption", page, and whether the sentence
+    names it or only refers to it)."""
     with _quiet():
         pname = _open(project)
         graph = kb.get_graph()
@@ -186,27 +218,36 @@ def explore_entity(name: str, project: str = "") -> dict:
         rel.append({"source": nodes[e["source"]]["label"], "relation": e["relation"],
                     "target": nodes[e["target"]]["label"],
                     "papers": [titles.get(p, p) for p in e["papers"]]})
-    onto = node.get("ontology") or {}
+    mentioned = [{"paper": m["title"], "sentence": m["quote"], "position": (m["loc"].get("pos") or {}).get("label"),
+                  "page": m["loc"].get("page", 0) + 1, "names_it": m["loc"].get("mito") != "implicit"}
+                 for m in kb.get_mentions(node["id"])]
     return {"project": pname, "name": node["label"], "type": node["type"],
             "description": node.get("description", ""), "also_written_as": aliases,
-            "ontology_term": {k: onto["primary"][k] for k in ("id", "label", "ontology", "iri")} if onto.get("primary") else None,
-            "same_term_in": [x["id"] for x in onto.get("xrefs", [])],
-            "close_terms": [x["id"] for x in onto.get("close", [])],
-            "relations": rel[:80]}
+            "relations": rel[:80], "mentioned_in": mentioned[:20]}
 
 
 @mcp.tool()
-def list_topics(project: str = "") -> dict:
-    """The topic communities of a project's knowledge graph (clusters of related methods, tasks and concepts)
-    with their summaries: an overview of the research areas the library covers."""
+def list_approaches(project: str = "") -> dict:
+    """The research approaches of a project (from the literature layer: what the papers try in order to solve the
+    project's problem, e.g. stabilizing additives, molecular modelling), each with its description, the papers per
+    role (problem, theory, method, benchmark, review) and the methods, datasets and metrics used in it: an
+    overview of the research directions the library covers and which of them few papers address."""
+    import segments
     with _quiet():
         name = _open(project)
-        with kb._connect() as conn:
-            rows = conn.execute("SELECT title, summary, members_json FROM communities ORDER BY id").fetchall()
-        labels = {n["id"]: n["label"] for n in kb.get_graph()["nodes"]}
-    return {"project": name, "topics": [
-        {"title": r["title"], "summary": r["summary"],
-         "members": [labels.get(m, m) for m in json.loads(r["members_json"])][:25]} for r in rows]}
+        m = segments.matrix()
+        ev = segments.evidence()
+    by = {}
+    for e in ev:   # the sentences each approach comes from, with the works they cite
+        by.setdefault(e["approach"], []).append(
+            {"kind": e["kind"], "paper": e["paper"], "page": e["page"], "section": e["section"], "sentence": e["text"],
+             "cites": [c["title"] for c in e["cites"]]})
+    return {"project": name, "approaches": [
+        {"name": a["name"], "description": a["description"],
+         "evidence": sorted(by.get(a["name"], []), key=lambda x: x["kind"] != "defines")[:8],
+         "papers": {role: [p["title"] for p in ps] for role, ps in a["papers"].items() if ps},
+         **{k: [x["label"] for x in a.get(k, [])][:15] for k in ("methods", "datasets", "metrics")}}
+        for a in m["approaches"]]}
 
 
 @mcp.tool()
@@ -238,7 +279,7 @@ def method_coverage(project: str = "") -> dict:
         if not s or not t or s["type"] != "method":
             continue
         if e["relation"] in ("applied_to", "evaluated_on", "measured_by", "compared_with", "outperforms",
-                             "improves_on", "based_on"):
+                             "improves_on", "based_on", "addresses_problem", "grounded_in"):
             cover[s["label"]][e["relation"]].add(t["label"])
             used[s["label"]] += len(e["papers"])
     methods = [{"method": m, **{rel: sorted(v) for rel, v in cover[m].items()}} for m, _ in used.most_common(60)]
@@ -247,12 +288,46 @@ def method_coverage(project: str = "") -> dict:
     return {"project": name, "methods": methods, "all_tasks": tasks, "all_datasets": datasets}
 
 
+PROBLEM_RELATIONS = ("addresses_problem", "grounded_in", "explains")
+
+
+@mcp.tool()
+def problem_method_map(project: str = "") -> dict:
+    """Which method addresses which problem, which theory a method is grounded in, and which theory explains
+    which problem, with the papers that state each link, the verbatim evidence sentences (paper, page) and the
+    cited works a link rests on (none = the stating paper's own claim). Also the papers grouped by role."""
+    with _quiet():
+        name = _open(project)
+        graph = kb.get_graph()
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        label = lambda i: nodes.get(i, {}).get("label", i)
+        links = []
+        for e in graph["edges"]:
+            if e["relation"] not in PROBLEM_RELATIONS:
+                continue
+            quotes = kb.get_mentions(f"{e['source']}|{e['relation']}|{e['target']}")
+            links.append({
+                "source": label(e["source"]), "relation": e["relation"], "target": label(e["target"]),
+                "stated_by": [label(p) for p in e["papers"]],
+                "rests_on": [{"cited_work": label(r["reference"]), "cited_by": label(r["paper"])}
+                             for r in e.get("references", [])],
+                "evidence": [{"paper": q["title"], "page": q["loc"]["page"] + 1, "sentence": q["quote"]}
+                             for q in quotes][:5]})
+        by_role = defaultdict(list)
+        for n in graph["nodes"]:
+            if n["type"] == "paper" and n.get("in_kb"):
+                for role in n.get("roles", []):
+                    by_role[role].append(n["label"])
+    return {"project": name, "links": links, "papers_by_role": dict(by_role),
+            "note": "" if links else "No such links yet: papers processed before this feature need Reprocess"}
+
+
 @mcp.prompt()
 def suggest_research_tasks(goal: str = "", project: str = "") -> str:
     """Suggest new research tasks grounded in the papers of a project."""
     return (f"Using the paper-kg tools on project {project or '(the current one)'}, suggest 5 concrete new "
             f"research tasks{' for this goal: ' + goal if goal else ''}.\n"
-            "1. Get an overview: list_papers, list_topics.\n"
+            "1. Get an overview: list_papers, list_approaches.\n"
             "2. Find openings: research_gaps (shared or unsolved limitations), method_coverage (untried "
             "method x task / dataset combinations, missing comparisons).\n"
             "3. For each idea, check it with find_passages and get_paper.\n"
