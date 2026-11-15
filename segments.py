@@ -45,11 +45,11 @@ import kb
 import structure
 from extractor import PAPER_ROLES
 
-VERSION = 5            # 5: approaches are algorithm families for the project's goal (its research question);
+VERSION = 7            # 7: approaches are families, at most 25; 6: neutral prompt (no domain examples), basis described / inferred; 5: approaches are algorithm families for the project's goal (its research question);
                        # 4: approaches (with roles per approach) and unneeded sections; 3 had topics
 GROUP_SIZE = 15        # papers per LLM request
 INTRO_CHARS = 12000    # an introduction is sent in full up to this length (median about 4500 characters)
-MAX_APPROACHES = 15    # approaches of a project
+MAX_APPROACHES = 25    # approaches of a project (15 was filled by the first groups; later papers got none)
 ROLE_LIST = list(PAPER_ROLES)
 
 SKIP = {"doco:Bibliography", "doco:FrontMatter", "doco:BackMatter", "deo:Acknowledgements",
@@ -75,6 +75,15 @@ def init_table():
     with kb._lock, kb._connect() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS segments (paper_id TEXT PRIMARY KEY, json TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS segment_approaches (name TEXT PRIMARY KEY, description TEXT)")
+        # the pipeline that reaches the project's goal: ordered stages; every approach belongs to one stage, and the
+        # approaches of one stage are parallel alternatives (assign_stages)
+        conn.execute("CREATE TABLE IF NOT EXISTS segment_stages (name TEXT PRIMARY KEY, description TEXT, "
+                     "position INTEGER)")
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(segment_approaches)")}
+        if "stage" not in cols:
+            conn.execute("ALTER TABLE segment_approaches ADD COLUMN stage TEXT")
+        if "basis" not in cols:   # "described": a library sentence describes the procedure; "inferred": the model
+            conn.execute("ALTER TABLE segment_approaches ADD COLUMN basis TEXT")   # inferred it from mechanisms etc.
         conn.execute("CREATE TABLE IF NOT EXISTS segments_pending (file_hash TEXT PRIMARY KEY, json TEXT)")
         # the sentences an approach comes from: kind "defines" (a sentence that describes or names the algorithm)
         # or "serves" (a sentence of a paper that shows how the paper serves the approach); paper_key is the paper
@@ -95,7 +104,70 @@ def get(pid):
 def approaches():
     init_table()
     with kb._connect() as conn:
-        return [dict(r) for r in conn.execute("SELECT name, description FROM segment_approaches ORDER BY rowid")]
+        return [dict(r) for r in conn.execute("SELECT name, description, stage, basis FROM segment_approaches "
+                                              "ORDER BY rowid")]
+
+
+def stages():
+    """The pipeline stages of the project in order: [{"name", "description", "position"}]."""
+    init_table()
+    with kb._connect() as conn:
+        return [dict(r) for r in conn.execute("SELECT name, description, position FROM segment_stages ORDER BY position")]
+
+
+STAGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["stages", "assign"], "properties": {
+    "stages": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                          "required": ["name", "description"],
+                                          "properties": {"name": {"type": "string"}, "description": {"type": "string"}}}},
+    "assign": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                          "required": ["approach", "stage"],
+                                          "properties": {"approach": {"type": "string"}, "stage": {"type": "string"}}}}}}
+
+
+def assign_stages(on_status=lambda text: None) -> int:
+    """Give every approach without a stage its stage (1 LLM request, LAYER_MODEL; nothing when all have one): the
+    ordered stages of the pipeline that reaches the project's goal (e.g. generate candidates -> screen -> validate
+    -> derive rates -> compare with experiments), existing stages kept, new ones only when none fits. Approaches
+    of one stage are parallel alternatives. Returns the number of approaches assigned."""
+    from extractor import generate_text
+    apps, old = approaches(), stages()
+    names = {s["name"] for s in old}
+    todo = [a for a in apps if not a.get("stage") or a["stage"] not in names]
+    if not todo:
+        return 0
+    goal = project_goal()
+    prompt = (
+        "A research project builds an algorithm pool to reach its goal. " +
+        (f"Goal (research question):\n{goal}\n\n" if goal else "") +
+        "Its approaches (algorithm families found in the literature) are listed below. Arrange them as a PIPELINE: "
+        "the ordered stages one runs to reach the goal, as the goal and the approaches' descriptions imply (as many as "
+        "needed, usually 3-6), each with a short name and a one-sentence description, in execution order. Derive the "
+        "stages from the goal and the approaches only, not from a standard scheme. Approaches that are alternatives to "
+        "each other (one could "
+        "use one instead of the other) belong to the SAME stage; an approach that consumes another's output belongs "
+        "to a later stage. Assign every approach to exactly one stage, by its exact name.\n" +
+        ("Keep these existing stages with their exact names and order; add a stage only if an approach fits none:\n" +
+         "\n".join(f"{s['position']}. {s['name']}: {s['description']}" for s in old) + "\n" if old else "") +
+        "\nApproaches:\n" + "\n".join(f"- {a['name']}: {a['description']}" +
+                                       (f" [stage: {a['stage']}]" if a.get("stage") in names else "") for a in apps))
+    on_status(f"Arranging {len(apps)} approaches into pipeline stages (1 LLM request)...")
+    out = json.loads(generate_text(prompt, json_schema=STAGE_SCHEMA, timeout_ms=180_000, task="layer"))
+    new_stages = [s for s in out["stages"] if s["name"].strip()]
+    order = [s["name"] for s in old] + [s["name"] for s in new_stages if s["name"] not in names]
+    desc = {s["name"]: s["description"] for s in old} | {s["name"]: s["description"] for s in new_stages
+                                                         if s["name"] not in names}
+    valid = set(order)
+    n = 0
+    with kb._lock, kb._connect() as conn:
+        conn.execute("DELETE FROM segment_stages")
+        conn.executemany("INSERT INTO segment_stages VALUES (?,?,?)",
+                         [(name, desc.get(name, ""), i + 1) for i, name in enumerate(order)])
+        for a in out["assign"]:
+            if a["stage"] in valid and any(t["name"] == a["approach"] for t in todo):
+                conn.execute("UPDATE segment_approaches SET stage=? WHERE name=?", (a["stage"], a["approach"]))
+                n += 1
+    kb.changes["n"] += 1
+    return n
 
 
 def _store(pid, seg):
@@ -134,6 +206,7 @@ def _reset_outdated():
         with kb._lock, kb._connect() as conn:
             conn.execute("DELETE FROM segment_approaches")
             conn.execute("DELETE FROM approach_evidence")
+            conn.execute("DELETE FROM segment_stages")
 
 
 # ---------- Steps 1 and 2: by rule ----------
@@ -234,8 +307,10 @@ def paper_groups(pids):
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["new_approaches", "papers", "sections"],
           "properties": {
               "new_approaches": {"type": "array", "items": {
-                  "type": "object", "additionalProperties": False, "required": ["name", "description", "evidence"],
+                  "type": "object", "additionalProperties": False,
+                  "required": ["name", "description", "evidence", "basis"],
                   "properties": {"name": {"type": "string"}, "description": {"type": "string"},
+                                 "basis": {"type": "string", "enum": ["described", "inferred"]},
                                  "evidence": {"type": "array", "items": {"type": "string"},
                                               "description": "ids Pn.a.b of the sentences that describe or name "
                                                              "this algorithm"}}}},
@@ -321,19 +396,21 @@ def label_group(group, structs, rules, title_of, on_status=lambda text: None, st
         "produce what its goal asks for.\n\n" +
         (f"Goal of the project (its research question):\n{goal}\n\n" if goal else
          "The project has no stated goal: take the research problem these papers share as the goal.\n\n") +
-        "1. Approaches: the different ALGORITHM families that produce what the goal asks for - computational or "
-        "experimental procedures one could run to reach the goal (e.g. for proposing candidate reactions that a "
-        "transition-state search confirms: reactive molecular dynamics with event detection, enumeration of bond "
-        "changes on the molecular graph, reaction templates or rule families, structure-activity ranking of "
-        "reaction sites, language-model proposals; for a prediction task: physics-based, data-driven, hybrid "
-        "models). An approach is a way of reaching the goal, NOT a research field or a kind of knowledge: papers "
-        "that only measure or compute mechanisms, barriers or rate constants are not approaches of their own - "
-        "they serve the approaches that use their knowledge (as theory) or that can be tested against their data "
-        "(as benchmark). Include algorithm families the papers only review or mention as alternatives. Use the "
-        "existing approaches below where they fit; add one (new_approaches: short name, one-sentence description "
-        f"of the algorithm) only when none fits. Usually 3-10, at most {MAX_APPROACHES} in all. For every new "
-        "approach give as evidence the ids [Pn.a.b] of 1-4 sentences below that describe or name this algorithm "
-        "(prefer sentences that cite the works using it); an approach without such a sentence is not added.\n"
+        "1. Approaches: the different ALGORITHM families that produce what the goal asks for - procedures one could "
+        "run to reach the goal, as THESE papers describe or name them. Take them only from the sentences below, not "
+        "from your own knowledge of the field. An approach is a procedure (inputs, steps, output), NOT a research "
+        "field, a mechanism or a kind of knowledge: papers that only measure or compute mechanisms, properties or "
+        "rates are not approaches of their own - they serve the approaches that use their knowledge (as theory) or "
+        "that can be tested against their data (as benchmark). Include algorithm families the papers only review or "
+        "mention as alternatives. Use the existing approaches below where they fit; add one (new_approaches: short "
+        "name, one-sentence description of the procedure) only when none fits. An approach is a FAMILY: variants of "
+        "the same procedure (other parameters, levels of theory, input data or target property) belong to one "
+        "approach, not to one each. Leave room for the procedures of later papers. Usually 5-15, at most "
+        f"{MAX_APPROACHES} in all. For every new approach give as evidence the ids [Pn.a.b] of 1-4 sentences below "
+        "that describe or name this procedure (prefer sentences that cite the works using it); an approach without "
+        "such a sentence is not added. basis: \"described\" when at least one of these sentences describes the "
+        "procedure being run (what it takes, what it does, what it yields), \"inferred\" when the sentences only "
+        "describe a mechanism, a result or a property from which you inferred the procedure.\n"
         "2. papers: for every paper Pn its roles (one or more, the main role first; " + roles + ") and, for every "
         "approach it serves (several are common), the roles it plays FOR THAT approach: method = it offers a usable "
         "method, algorithm or procedure for it; benchmark = a usable dataset, benchmark or test protocol; theory = "
@@ -367,8 +444,8 @@ def label_group(group, structs, rules, title_of, on_status=lambda text: None, st
     new = new[:max(0, MAX_APPROACHES - len(vocab))]
     if new:
         with kb._lock, kb._connect() as conn:
-            conn.executemany("INSERT OR IGNORE INTO segment_approaches VALUES (?,?)",
-                             [(t["name"], t["description"]) for t in new])
+            conn.executemany("INSERT OR IGNORE INTO segment_approaches (name, description, basis) VALUES (?,?,?)",
+                             [(t["name"], t["description"], t.get("basis") or "inferred") for t in new])
     known = names | {t["name"] for t in new}
     keep = lambda xs: [x for x in dict.fromkeys(xs) if x in known]
     result = {key: {"roles": [], "approaches": {}, "units": {}} for key in group}
@@ -463,7 +540,17 @@ def label_all(on_status=lambda text: None, llm=True) -> dict:
         counts.update(c)
     for pid in todo:
         _store(pid, _merge(rules[pid], labelled.get(pid)))
+    if llm and labelled:
+        _stages_quietly(on_status)
     return counts
+
+
+def _stages_quietly(on_status):
+    """New approaches get their pipeline stage; a failed request is tried again on the next run."""
+    try:
+        assign_stages(on_status)
+    except Exception as e:
+        print(f"Approach stages not assigned ({type(e).__name__}: {str(e)[:150]})")
 
 
 def label_files(items, on_status=lambda text: None) -> dict:
@@ -482,6 +569,8 @@ def label_files(items, on_status=lambda text: None) -> dict:
             out[h] = _merge(rules[h], labelled.get(h))
             conn.execute("INSERT OR REPLACE INTO segments_pending VALUES (?,?)",
                          (h, json.dumps(out[h], ensure_ascii=False)))
+    if labelled:
+        _stages_quietly(on_status)
     return out
 
 
@@ -505,6 +594,22 @@ def _same_sentence(a, b) -> bool:
         return True
     wa, wb = _words(a), _words(b)
     return len(wa) >= 5 and len(wb) >= 5 and len(wa & wb) / min(len(wa), len(wb)) >= 0.8
+
+
+def renumber_evidence(pid, struct) -> int:
+    """After a paper was parsed again: point its evidence sentences (approach_evidence) at the paragraph and
+    sentence numbers of the new structure, found by their text. Sentences not found keep their old numbers."""
+    init_table()
+    sents = [(p["n"], i, t) for p in struct.get("paragraphs", []) for i, t in enumerate(_para_sentences(p), 1)]
+    moved = 0
+    with kb._lock, kb._connect() as conn:
+        rows = conn.execute("SELECT rowid, para, sent, text FROM approach_evidence WHERE paper_key=?", (pid,)).fetchall()
+        for rowid, para, sent, text in rows:
+            hit = next(((n, i) for n, i, t in sents if _same_sentence(text, t)), None)
+            if hit and hit != (para, sent):
+                conn.execute("UPDATE OR IGNORE approach_evidence SET para=?, sent=? WHERE rowid=?", (*hit, rowid))
+                moved += 1
+    return moved
 
 
 def _para_sentences(para) -> list:
@@ -628,7 +733,8 @@ POOL_TYPES = {"method": "methods", "dataset": "datasets", "metric": "metrics"}
 def matrix() -> dict:
     """The approach x role table and the algorithm pool: per approach its description, per role the papers that
     play it for this approach, and the methods, datasets and metrics whose mentions lie in its sections."""
-    rows = {a["name"]: {"name": a["name"], "description": a["description"], "papers": {r: [] for r in ROLE_LIST},
+    rows = {a["name"]: {"name": a["name"], "description": a["description"], "stage": a.get("stage"),
+                        "basis": a.get("basis") or "inferred", "papers": {r: [] for r in ROLE_LIST},
                         **{v: Counter() for v in POOL_TYPES.values()}} for a in approaches()}
     with kb._connect() as conn:
         types = {r["id"]: (r["type"], r["label"]) for r in conn.execute("SELECT id, type, label FROM nodes")}
@@ -651,7 +757,37 @@ def matrix() -> dict:
         for v in POOL_TYPES.values():
             row[v] = [{"id": ref, "label": label, "papers": k} for (ref, label), k in row[v].most_common()]
         out.append(row)
-    return {"roles": ROLE_LIST, "approaches": out}
+    st = stages()
+    pos = {s["name"]: s["position"] for s in st}
+    out.sort(key=lambda r: pos.get(r["stage"], 999))   # in pipeline order; approaches without a stage last
+    return {"roles": ROLE_LIST, "stages": st, "approaches": out}
+
+
+def approach_nodes() -> dict:
+    """Which graph nodes belong to which approach (for colouring and filtering the graph): papers by the approaches
+    they serve, concepts (methods, materials, ...) by the approaches of the sections they are mentioned in.
+    {"approaches": [{"name", "stage", "basis"}] in pipeline order, "nodes": {node id: [approach names]}}."""
+    pos = {s["name"]: s["position"] for s in stages()}
+    apps = sorted(approaches(), key=lambda a: pos.get(a.get("stage"), 999))
+    names = {a["name"] for a in apps}
+    nodes = {}
+    for p in kb.list_papers():
+        seg = get(p["id"])
+        if not seg:
+            continue
+        for name in seg.get("approaches") or {}:
+            if name in names:
+                nodes.setdefault(p["id"], set()).add(name)
+        for ref, lab in concept_labels(p["id"]).items():
+            if "|" in ref:   # relations, not nodes
+                continue
+            for name in lab.get("approaches") or []:
+                if name in names:
+                    nodes.setdefault(ref, set()).add(name)
+    order = {a["name"]: i for i, a in enumerate(apps)}
+    return {"approaches": [{"name": a["name"], "stage": a.get("stage"), "basis": a.get("basis") or "inferred"}
+                           for a in apps],
+            "nodes": {k: sorted(v, key=order.get) for k, v in nodes.items()}}
 
 
 def stats() -> dict:

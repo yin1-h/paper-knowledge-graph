@@ -475,6 +475,9 @@ def delete_paper(pid: str, status="ignored"):
     with _lock, _connect() as conn:
         row = conn.execute("SELECT file_hash FROM papers WHERE id=?", (pid,)).fetchone()
         _remove_paper(conn, pid)
+        for table in ("method_atoms", "atoms_done", "paragraph_labels"):   # atomic steps, paragraph labels: made again
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                conn.execute(f"DELETE FROM {table} WHERE paper_id=?", (pid,))
         if row:
             conn.execute("UPDATE files SET status=?, note='' WHERE hash=?", (status, row["file_hash"]))
 

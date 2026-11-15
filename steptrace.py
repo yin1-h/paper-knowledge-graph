@@ -31,7 +31,7 @@ def _words(text):
     return {w for w in re.findall(r"[a-z0-9][a-z0-9\-]{2,}", (text or "").lower()) if w not in STOP}
 
 
-def describing_sentences(pid, query, k=PER_HOP) -> list:
+def describing_sentences(pid, query, k=PER_HOP, min_score=MIN_SCORE) -> list:
     """The k body sentences of a paper that share most words with the query (a step and its method):
     [{"para", "sent", "text", "section", "page", "score"}] best first."""
     st = kb.get_structure(pid) or {}
@@ -48,7 +48,7 @@ def describing_sentences(pid, query, k=PER_HOP) -> list:
             continue
         for i, text in enumerate(segments._para_sentences(p), 1):
             score = len(q & _words(text)) / len(q)
-            if score >= MIN_SCORE:
+            if score >= min_score:
                 out.append({"para": p["n"], "sent": i, "text": text, "section": sec.get("title", ""),
                             "page": (min(x["page"] for x in p["parts"]) + 1) if p.get("parts") else None,
                             "score": round(score, 2)})
@@ -87,12 +87,12 @@ def _ref_info(ref):
     return {"title": ref.get("title"), "year": ref.get("year"), "doi": ref.get("doi") or ""}
 
 
-def trace_step(pid, step, method="", hops=2, _seen=None) -> dict:
+def trace_step(pid, step, method="", hops=2, _seen=None, k=PER_HOP, min_score=MIN_SCORE) -> dict:
     """Where the details of a step are: {"paper", "sentences": [...], "cites": [{"work", "cito", "via",
     "in_kb", "next": <the same for the cited work> | None}], "missing": [works not in the knowledge base]}."""
     seen = _seen if _seen is not None else {pid}
     paper = kb.get_paper(pid)
-    sentences = describing_sentences(pid, f"{step} {method}")
+    sentences = describing_sentences(pid, f"{step} {method}", k, min_score)
     node = {"paper": paper["title"] if paper else pid, "paper_id": pid, "sentences": sentences, "cites": [],
             "missing": []}
     for s in sentences:
@@ -105,7 +105,7 @@ def trace_step(pid, step, method="", hops=2, _seen=None) -> dict:
             info["next"] = None
             if target and hops > 0 and target["id"] not in seen:
                 seen.add(target["id"])
-                info["next"] = trace_step(target["id"], step, method, hops - 1, seen)
+                info["next"] = trace_step(target["id"], step, method, hops - 1, seen, k, min_score)
             elif not target:
                 node["missing"].append(_ref_info(c["ref"]) | {"cito": c["cito"]})
             node["cites"].append(info)

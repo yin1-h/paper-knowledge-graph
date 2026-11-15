@@ -138,6 +138,31 @@ def trace_method_steps(paper: str, method: str, project: str = "", add_missing: 
 
 
 @mcp.tool()
+def method_atoms(paper: str = "", method: str = "", project: str = "") -> dict:
+    """The atomic layer of a method: each step broken into operations small enough for one line of Python, with
+    their inputs and outputs (named data items; each operation is a hyperedge from its inputs to its outputs), a
+    one-line code sketch, and whether the evidence sentences describe it ("described", with the sentences and
+    papers) or the model had to add it ("inferred", with the missing detail). Without paper and method: the list
+    of methods that have an atomic layer. Built in the app (method details: "Atomic steps")."""
+    import atoms
+    with _quiet():
+        name = _open(project)
+        if not paper:
+            return {"project": name, "methods": atoms.listing()}
+        p = _find_paper(paper)
+        d = atoms.get(p["id"], method)
+    if not d:
+        return {"project": name, "error": f"no atomic layer for {method!r} in {p['title']!r} yet"}
+    ev = {e["id"]: e for e in d["evidence"]}
+    return {"project": name, "paper": d["paper"], "method": d["method"], "data": d["data"],
+            "steps": [{"step": s["text"], "atoms": [
+                {**{k: a[k] for k in ("action", "code", "inputs", "outputs", "basis", "missing")},
+                 "evidence": [{"sentence": ev[x]["text"], "paper": ev[x]["paper"], "page": ev[x]["page"]}
+                              for x in a["evidence"]]} for a in s["atoms"]]} for s in d["steps"]],
+            "missing_works": d["missing"]}
+
+
+@mcp.tool()
 def get_paper(paper: str, project: str = "") -> dict:
     """Everything stored about one paper (match by title or part of it): summary, problem, methods with key idea
     and steps, contributions, key findings, limitations, its type (FaBiO) and the version of the PDF, its outline

@@ -32,6 +32,7 @@ import question
 import rdf
 import segments
 import structure
+import paragraphs
 import pipeline
 import projects
 import extractor
@@ -215,7 +216,29 @@ def open_folder():
 
 @app.get("/api/graph")
 def graph():
-    return kb.get_graph()
+    """The knowledge graph; papers recommended for download (discover.recommended) are marked, and those that
+    are no node yet (not cited by any paper here) are added as paper nodes."""
+    g = kb.get_graph()
+    try:
+        recs = discover.recommended(g)
+    except Exception as e:
+        print(f"Recommendations skipped ({type(e).__name__}: {str(e)[:120]})")
+        return g
+    nodes = {n["id"]: n for n in g["nodes"]}
+    for rank, r in enumerate(recs, 1):
+        n = nodes.get(r["node"])
+        if n is None:
+            n = {"id": r["node"], "type": "paper", "label": r["title"], "in_kb": False, "year": r["year"]}
+            g["nodes"].append(n)
+        n.update(recommended=r["reasons"], rec_rank=rank, rec_manual=r["manual"], rec_doi=r["doi"],
+                 rec_url=r["url"], rec_key=r["key"])
+    return g
+
+
+@app.get("/api/recommended")
+def recommended():
+    """Papers to download next, best first (manual list, missing details of atomic steps, much-cited references)."""
+    return discover.recommended()
 
 
 @app.get("/api/node-chunks")
@@ -262,6 +285,64 @@ def pdf_info(file_hash: str):
         raise HTTPException(404, "The PDF is no longer in the papers folder")
     with pymupdf.open(path) as doc:
         return {"pages": [[p.rect.width, p.rect.height] for p in doc]}
+
+
+@app.get("/api/pdf/{file_hash}/roles")
+def pdf_roles(file_hash: str):
+    """For the PDF viewer's overlay: which paragraph serves which approach in which role (segments.py). Boxes are
+    PDF points of the paragraph's parts (structure.py); "evidence" lists the sentences of the paragraph an approach
+    was taken from (approach_evidence: defines = describes the algorithm, serves = how this paper serves it)."""
+    with kb._connect() as conn:
+        row = conn.execute("SELECT id FROM papers WHERE file_hash=?", (file_hash,)).fetchone()
+    pid = row["id"] if row else None
+    seg = segments.get(pid) if pid else None
+    struct = kb.get_structure(pid) if pid else None
+    if not seg or not struct:
+        return {"paper": pid, "approaches": [], "boxes": [], "paper_approaches": {},
+                "reason": "not in the knowledge base yet" if not pid else "the sections are not labelled yet"}
+    order = segments.approaches()
+    index = {a["name"]: i for i, a in enumerate(order)}
+    stage = {a["name"]: a.get("stage") or "" for a in order}
+    titles = {s["n"]: s["title"] for s in struct["sections"]}
+    evidence = {}
+    with kb._connect() as conn:
+        for r in conn.execute("SELECT approach, kind, para, text FROM approach_evidence WHERE paper_key IN (?, ?)",
+                              (pid, file_hash)):
+            evidence.setdefault(r["para"], []).append({"approach": r["approach"], "kind": r["kind"], "text": r["text"]})
+    unit_of = {}
+    for u in seg.get("units", {}).values():
+        first, last = u["paras"]
+        for n in range(first, last + 1):
+            unit_of[n] = u
+    # paragraph labels (paragraphs.py, judged from the paragraph itself) win over the section labels; a paper that
+    # has them leaves out the paragraphs the model gave no label
+    labels = paragraphs.by_paragraph(pid)
+    boxes = []
+    for p in struct["paragraphs"]:
+        u = unit_of.get(p["n"]) or {}
+        ev = list(evidence.get(p["n"], []))
+        lab = labels.get(p["n"])
+        if labels:
+            if not lab:
+                continue
+            if lab["evidence"] and lab["from"] <= p["n"] <= lab["to"] and \
+                    lab["evidence"][:60] in (p.get("text") or ""):
+                ev.append({"approach": ", ".join(lab["approaches"]), "kind": "paragraph", "text": lab["evidence"]})
+            names = list(dict.fromkeys(lab["approaches"]))
+            roles, how = lab["roles"], "paragraph"
+        else:
+            names = list(dict.fromkeys((u.get("approaches") or []) + [e["approach"] for e in ev]))
+            roles, how = u.get("roles") or [], u.get("how") or ""
+            if how == "skip" or not (names or roles):
+                continue
+        for k, part in enumerate(p.get("parts") or []):
+            boxes.append({"para": p["n"], "first": k == 0, "page": part["page"], "bbox": part["bbox"],
+                          "section": titles.get(p["section"], ""), "approaches": names,
+                          "roles": roles, "how": how, "evidence": ev,
+                          "unneeded": u.get("how") == "unneeded"})
+    used = sorted({a for b in boxes for a in b["approaches"]}, key=lambda a: index.get(a, 999))
+    return {"paper": pid, "boxes": boxes, "paper_approaches": seg.get("approaches", {}), "paragraph_labels": bool(labels),
+            "approaches": [{"name": a, "i": index.get(a, len(order)), "stage": stage.get(a, "")} for a in used]}
 
 
 @app.get("/api/pdf/{file_hash}/page/{page_no}.png")
@@ -369,6 +450,42 @@ def _schema_changed():
 def approach_table():
     """The approach x role table and the algorithm pool (segments.matrix)."""
     return segments.matrix()
+
+
+@app.get("/api/approach_nodes")
+def approach_nodes():
+    """Which graph nodes belong to which approach (colours and filter in the graph)."""
+    return segments.approach_nodes()
+
+
+# ---------- Atomic layer of a method (atoms.py): steps -> one-line operations, as a hypergraph ----------
+@app.get("/api/atoms/list")
+def atoms_list():
+    import atoms
+    return atoms.listing()
+
+
+@app.get("/api/atoms")
+def atoms_get(paper_id: str, method: str):
+    import atoms
+    d = atoms.get(paper_id, method)
+    return {"atoms": d, "graph": atoms.subgraph(d) if d else None}
+
+
+@app.post("/api/atoms/build")
+def atoms_build(paper_id: str, method: str):
+    """Atomize one method (one LLM request with the layer model; takes a minute or two)."""
+    import atoms
+    from extractor import QuotaUsedUp
+    try:
+        d = atoms.build(paper_id, method)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except QuotaUsedUp as e:
+        raise HTTPException(429, str(e))
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    return {"atoms": d, "graph": atoms.subgraph(d)}
 
 
 @app.get("/api/background")

@@ -132,7 +132,9 @@ def _array(item, description=""):
     return out
 
 
-def build_schema(need_refs: bool, need_title: bool) -> dict:
+def build_schema(need_refs: bool, need_title: bool, approaches=None) -> dict:
+    """approaches (a list, possibly empty; None = off): the text input marks paragraphs [¶n] and the output gets
+    "paragraphs", the approach and role of each paragraph (paragraphs.py)."""
     s = {"type": "string"}
     page = {"type": "integer", "description": "1-based PDF page index"}
     props = {
@@ -198,17 +200,25 @@ def build_schema(need_refs: bool, need_title: bool) -> dict:
         }), "Every entry of the reference list")
     if need_title:
         props["title"] = {"type": "string", "description": "The paper's title"}
+    if approaches is not None:
+        import paragraphs
+        props["paragraphs"] = paragraphs.schema(approaches)
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
-def build_prompt(need_refs: bool, need_title: bool, text_input: bool = False) -> str:
+def build_prompt(need_refs: bool, need_title: bool, text_input: bool = False, approaches=None) -> str:
     extra = ""
     if need_refs:
         extra += "\n- List every entry of the bibliography in `references`."
     if need_title:
         extra += "\n- Give the paper's title in `title`."
+    if approaches is not None:
+        import paragraphs
+        extra += paragraphs.instructions(approaches)
     source = ("Read the paper's text below and fill in the schema. It was taken from the PDF: [Page n] marks where "
-              "PDF page n begins, ## marks a section heading, figure and table captions are included, figures "
+              "PDF page n begins, ## marks a section heading, "
+              + ("[¶n] marks the start of paragraph n, " if approaches is not None else "")
+              + "figure and table captions are included, figures "
               "themselves are not; parts that carry no content (acknowledgements, author information"
               + ("" if need_refs else ", references") + " ...) are left out."
               if text_input else "Read the attached paper and fill in the schema.")
@@ -394,13 +404,16 @@ def generate_text(prompt: str, system: str = "", json_schema=None, timeout_ms=60
 
 
 def extract_paper(pdf_bytes: bytes, need_refs=False, need_title=False, on_status=lambda text: None,
-                  label: str = "", text: str | None = None) -> dict:
+                  label: str = "", text: str | None = None, approaches=None) -> dict:
     """Send the paper to the extraction model and return a dict that follows the schema: its text when `text` is
     given (input_mode() "text"), else the PDF file (the model must accept PDF input; Gemini, Claude and OpenAI
     models do). on_status reports progress to the UI; label (the file name) names the request in Langfuse."""
     import base64
+    if not text:
+        approaches = None   # paragraph labels need the [¶n] marks of the text input
     if text:
-        messages = [{"role": "user", "content": build_prompt(need_refs, need_title, text_input=True) +
+        messages = [{"role": "user", "content": build_prompt(need_refs, need_title, text_input=True,
+                                                             approaches=approaches) +
                      "\n\n=== PAPER ===\n" + text}]
     else:
         pdf = "data:application/pdf;base64," + base64.b64encode(pdf_bytes).decode("ascii")
@@ -408,7 +421,7 @@ def extract_paper(pdf_bytes: bytes, need_refs=False, need_title=False, on_status
             {"type": "file", "file": {"file_data": pdf}},
             {"type": "text", "text": build_prompt(need_refs, need_title)},
         ]}]
-    text = complete(messages, "extract", build_schema(need_refs, need_title), timeout_s=EXTRACT_TIMEOUT_S,
+    text = complete(messages, "extract", build_schema(need_refs, need_title, approaches), timeout_s=EXTRACT_TIMEOUT_S,
                     max_tokens=64000, on_try=lambda name: on_status("The LLM is reading the paper..."), label=label)
     return parse_output(text, need_refs, need_title)
 

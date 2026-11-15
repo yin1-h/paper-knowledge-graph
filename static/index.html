@@ -18,6 +18,9 @@
   aside.right { border-right: 0; border-left: 1px solid var(--border); width: 400px; }
   .section { padding: 12px 14px; border-bottom: 1px solid var(--border); }
   .scroll { overflow-y: auto; flex: 1; }
+  #tree { min-height: 90px; }
+  /* the graph view settings get their own scroll bar, so the bottom stays reachable on a short window */
+  #graphPane { flex: 0 1 auto; min-height: 0; max-height: 65vh; overflow-y: auto; }
   h1 { font-size: 16px; margin: 0 0 8px; }
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
   h3 { font-size: 15px; margin: 0 0 6px; }
@@ -140,6 +143,19 @@
   .hl { position: absolute; pointer-events: none; mix-blend-mode: multiply; }
   .hl.para { background: rgba(255, 214, 10, .28); outline: 2px solid rgba(230, 170, 0, .7); border-radius: 2px; }
   .hl.sent { background: rgba(255, 140, 0, .5); }
+  #pdfRoles.on { background: var(--accent-soft); }
+  #pdfLegend { background: var(--panel); padding: 6px 12px; font-size: 12px; border-bottom: 1px solid var(--border);
+               display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; max-height: 22vh; overflow: auto; }
+  #pdfLegend[hidden] { display: none; }
+  #pdfLegend label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+  #pdfLegend .sw, #pdfQuote .sw { width: 11px; height: 11px; border-radius: 3px; flex: none; display: inline-block; }
+  .seg { position: absolute; border-left: 4px solid var(--c); border-radius: 2px; cursor: pointer;
+         background: color-mix(in srgb, var(--c) 15%, transparent); mix-blend-mode: multiply; }
+  .seg:hover, .seg.sel { background: color-mix(in srgb, var(--c) 32%, transparent); }
+  .seg.unneeded { opacity: .35; }
+  .seg.ev { outline: 1.5px dashed var(--c); outline-offset: 1px; }
+  .seg .tag { position: absolute; left: -4px; top: -14px; font: 600 10px/13px system-ui, sans-serif; color: #fff;
+              background: var(--c); padding: 0 4px; border-radius: 3px; white-space: nowrap; pointer-events: none; }
   .pos { font-size: 11px; color: #5a6f8f; margin-top: 2px; }
 .mention { background: #fff8db; border-left: 3px solid #e6aa00; padding: 6px 8px; margin: 6px 0;
              font-size: 13px; cursor: pointer; border-radius: 0 6px 6px 0; }
@@ -152,17 +168,16 @@
   .tabs button.on { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: inset 0 -2px var(--accent); }
   #findPane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #findPane[hidden] { display: none; }
-  #papersPane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-  #papersPane[hidden] { display: none; }
-  #qPanel:not(:empty) { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px; max-height: 45vh; overflow: auto; }
-  #qPanel table { border-collapse: collapse; width: 100%; }
-  #qPanel td { padding: 3px 4px; vertical-align: top; border-bottom: 1px solid var(--border); }
-  #qPanel input[type=text] { width: 100%; box-sizing: border-box; font-size: 12px; }
-  #qPanel .names { color: var(--muted); font-size: 11px; }
-  #papersBox { padding: 10px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; }
-  #papersBox #taskInput { flex: 1 1 100%; }
-  #papersBox #yearFrom { width: 90px; }
-  #paperResults { padding: 8px 12px 16px; }
+  #nodeSearch { position: relative; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  #nodeQuery { width: 100%; box-sizing: border-box; }
+  #nodeHits { position: absolute; left: 10px; right: 10px; top: 40px; z-index: 20; background: var(--panel);
+              border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+              max-height: 60vh; overflow-y: auto; font-size: 13px; }
+  #nodeHits .hit { padding: 5px 8px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; }
+  #nodeHits .hit:hover, #nodeHits .hit.on { background: var(--accent-soft); }
+  #nodeHits .hit .t { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .rec { padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .rec .why { color: var(--muted); font-size: 12px; }
   .cand { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin: 8px 0; font-size: 13px; }
   .cand.sel { border-color: var(--accent); background: #f3f6fe; }
   .cand .head { display: flex; gap: 6px; align-items: flex-start; }
@@ -196,6 +211,15 @@
   a.cite.auto { color: #b5651d; }
   .warnline { font-size: 12px; color: #8a5300; background: #fff4e0; border-radius: 6px; padding: 3px 8px; margin-top: 6px; }
 
+  #atomView { position: absolute; inset: 0; z-index: 5; background: var(--bg); display: flex; flex-direction: column; }
+  #atomView[hidden] { display: none; }
+  #atomBar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel);
+             border-bottom: 1px solid var(--border); flex-wrap: wrap; font-size: 13px; }
+  #atomLegend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); padding: 4px 12px; }
+  #atomLegend .ab { display: inline-block; width: 14px; height: 10px; margin-right: 4px; border-radius: 2px; vertical-align: middle; }
+  #atomGraph { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; }
+  .atomCode { font: 12px/1.4 Consolas, monospace; background: #f1f3f6; padding: 6px 8px; border-radius: 6px;
+              white-space: pre-wrap; word-break: break-word; }
   #legend { position: absolute; left: 12px; top: 10px; font-size: 12px; color: var(--muted); line-height: 1.7;
             background: rgba(255,255,255,.88); padding: 6px 10px; border-radius: 8px; pointer-events: none; }
   #legend b { display: inline-block; min-width: 24px; color: var(--text); }
@@ -252,7 +276,7 @@ Tick files or folders to process only those, or to move them into a new project.
   </div>
   <div id="splitter" title="Drag to resize"></div>
   <div class="scroll" id="tree"></div>
-  <div class="section">
+  <div class="section" id="graphPane">
     <details id="graphTools" open><summary>Graph view</summary>
       <div class="papersel">
         <div class="k">Papers shown:
@@ -262,6 +286,7 @@ Tick files or folders to process only those, or to move them into a new project.
       </div>
       <input id="search" type="search" placeholder="Filter nodes..." style="margin-top:8px">
       <div class="filters" id="filters" style="margin-top:8px"></div>
+      <div class="filters" id="apFilters" style="margin-top:8px"></div>
       <label style="font-size:13px" id="refsLabel" title="Cited works outside this project (papers view only)">References:
         <select id="showRefs">
           <option value="none">hide</option>
@@ -301,6 +326,24 @@ Tick files or folders to process only those, or to move them into a new project.
 
 <main>
   <div id="graph"></div>
+  <!-- atomic layer of one method (atoms.py): its own subgraph over the main graph -->
+  <div id="atomView" hidden>
+    <div id="atomBar">
+      <button id="atomBack">&larr; Main graph</button>
+      <b id="atomTitle"></b>
+      <label title="Show each step as one supernode (double-click a supernode to open it, double-click an atom to close its step)">
+        <input type="checkbox" id="atomCollapse"> steps as supernodes</label>
+      <button id="atomRebuild" title="Atomize the method again (one request to the layer model)">&#8635; Rebuild</button>
+      <span id="atomStats" style="color:var(--muted);font-size:12px"></span>
+    </div>
+    <div id="atomLegend">
+      <span><span class="ab" style="background:#2e8b57"></span>atom, described by the papers</span>
+      <span><span class="ab" style="background:#fff;border:2px dashed #d9480f"></span>atom, inferred (detail missing)</span>
+      <span><span class="dot" style="background:#9aa5b8"></span> data item</span>
+      <span>data &rarr; atom &rarr; data = one hyperedge (all inputs to all outputs)</span>
+    </div>
+    <div id="atomGraph"></div>
+  </div>
   <label id="freezeBox" title="Stop the nodes from moving: the layout is computed once, then stays still (you can still drag nodes)">
     <input type="checkbox" id="freeze"> Freeze layout</label>
   <div id="legend">
@@ -329,9 +372,11 @@ Tick files or folders to process only those, or to move them into a new project.
     <span class="n" id="pdfCount"></span>
     <button id="pdfPrev" title="Previous">‹</button><button id="pdfNext" title="Next">›</button>
     <button id="zoomOut" title="Zoom out (Ctrl + mouse wheel)">−</button><span id="pdfZoom" title="Reset zoom">100%</span><button id="zoomIn" title="Zoom in (Ctrl + mouse wheel)">+</button>
+    <button id="pdfRoles" title="Show which paragraph serves which approach, in which role">🧭 Roles</button>
     <button id="pdfWide" title="Enlarge the reading area">⤢</button>
     <button id="pdfClose" title="Close">✕</button>
   </div>
+  <div id="pdfLegend" hidden></div>
   <div id="pdfQuote"></div>
   <div id="pdfBody"></div>
 </section>
@@ -348,7 +393,11 @@ Tick files or folders to process only those, or to move them into a new project.
 </div></div>
 
 <aside class="right">
-  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Find new papers for a research task and download them">📚 Find papers</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button></div>
+  <div id="nodeSearch">
+    <input id="nodeQuery" type="search" placeholder="Search nodes (name, any type)..." autocomplete="off">
+    <div id="nodeHits" hidden></div>
+  </div>
+  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: the download list, works whose details atomic steps miss, much-cited references">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button></div>
   <div class="scroll" id="detail"><p class="empty">Click a node in the graph or a paper in the folder tree.</p></div>
   <div class="scroll" id="approachPane" hidden></div>
   <div id="findPane" hidden>
@@ -360,17 +409,7 @@ Tick files or folders to process only those, or to move them into a new project.
       (knowledge graph + vector + keyword search, all local). Click a result to open the PDF with the paragraph
       highlighted and the best-matching sentence marked darker. A written summary is optional.</p></div>
   </div>
-  <div id="papersPane" hidden>
-    <div id="papersBox">
-      <input id="taskInput" type="text" placeholder="Describe a research task in English">
-      <input id="yearFrom" type="number" min="1900" max="2100" placeholder="from year">
-      <button id="taskBtn" class="primary" title="All papers that match, most relevant first (no LLM, about 20 s)">Search</button>
-      <button id="keyBtn" title="The 5-10 papers to read first, with their role: query expansion, a second more specific search, citation snowball and an LLM choice (about 3 LLM requests, 1-2 minutes)">★ Key papers</button>
-      <button id="qBtn" title="Fill a question template (object, property, factor, relation, method, conditions) from your question (1 LLM request) and link its concepts to ontology terms (Wikidata, ChEBI, GO, CSO, ... looked up online, nothing downloaded). Search and Key papers then also use the template's names and synonyms.">🧩 Structure</button>
-    </div>
-    <div id="qPanel"></div>
-    <div class="scroll" id="paperResults"></div>
-  </div>
+  <div class="scroll" id="papersPane" hidden></div>
 </aside>
 
 <script>
@@ -635,7 +674,9 @@ async function afterSwitch() {
 
 document.getElementById("projSel").onchange = async e => {
   if (!e.target.value) return;
-  const r = await fetch(`/api/projects/switch?name=${encodeURIComponent(e.target.value)}`, { method: "POST" });
+  let r;
+  try { r = await fetch(`/api/projects/switch?name=${encodeURIComponent(e.target.value)}`, { method: "POST" }); }
+  catch { alert("The server does not answer (is app.py running?). The project was not switched."); return loadProjects(); }
   if (!r.ok) { alert((await r.json()).detail); return loadProjects(); }
   afterSwitch();
 };
@@ -729,11 +770,96 @@ const EMPH_LABEL = { proposed: "◆◆ proposed here", core: "◆ core methodolo
 // Same as norm() in kb.py: keep letters and digits, everything else becomes a space
 const normTitle = t => (t || "").toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, " ").trim();
 
+// ---------- Approaches in the graph: a colour per approach, and a filter (segments.approach_nodes) ----------
+const AP_PALETTE = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6", "#9a6324",
+                    "#469990", "#800000", "#808000", "#000075", "#fabed4", "#aaffc3", "#ffd8b1"];
+let apData = null, apColour = false;
+const apHidden = new Set();   // approaches switched off in the filter
+const apColourOf = name => AP_PALETTE[Math.max(0, apData.approaches.findIndex(a => a.name === name)) % AP_PALETTE.length];
+const apShownOf = id => ((apData && apData.nodes[id]) || []).filter(a => !apHidden.has(a));
+
+// the approaches change without a graph reload (the literature layer is relabelled in the background): look every
+// minute and rebuild the filter when the list changed
+const apKey = d => d ? d.approaches.map(a => a.name + "|" + a.stage).join(";") : "";
+setInterval(async () => {
+  if (document.hidden) return;
+  let d;
+  try { d = await (await fetch("/api/approach_nodes")).json(); } catch { return; }
+  if (apKey(d) !== apKey(apData)) { await buildApproachFilter(d); if (apColour) draw(); }
+}, 60000);
+
+let apSeq = 0;   // a project switch can overlap an earlier load: only the latest request may set the filter
+async function buildApproachFilter(data) {
+  const box = document.getElementById("apFilters");
+  const seq = ++apSeq;
+  if (!data) try { data = await (await fetch("/api/approach_nodes")).json(); } catch { data = null; }
+  if (seq !== apSeq) return;
+  apData = data;
+  if (!apData || !apData.approaches.length) { box.innerHTML = ""; return; }
+  // layer 1: the stages of the pipeline (a checkbox switches the whole stage), layer 2: the approaches of the stage
+  const stages = [];
+  apData.approaches.forEach(a => {
+    const k = a.stage || "no stage";
+    let g = stages.find(x => x.name === k);
+    if (!g) stages.push(g = { name: k, items: [] });
+    g.items.push(a);
+  });
+  const count = name => Object.values(apData.nodes).filter(xs => xs.includes(name)).length;
+  box.innerHTML = `<div style="font-size:12px;margin-bottom:2px">Approaches by stage:
+      <label style="display:inline"><input type="checkbox" id="apColour" ${apColour ? "checked" : ""}> colour by approach</label>
+      · <a href="#" id="apAll">select all</a> · <a href="#" id="apNone">select none</a></div>` +
+    stages.map((g, i) => {
+      const on = g.items.filter(a => !apHidden.has(a.name)).length;
+      return `<details open style="margin:2px 0">
+        <summary style="font-size:12px;font-weight:600;cursor:pointer">
+          <input type="checkbox" data-stage="${i}" ${on === g.items.length ? "checked" : ""} ${on && on < g.items.length ? "data-mixed='1'" : ""}
+                 onclick="event.stopPropagation()"> ${i + 1}. ${esc(g.name)} <span style="color:var(--muted);font-weight:400">(${g.items.length})</span></summary>
+        <div style="margin-left:18px">` +
+        g.items.map(a => `<label title="${count(a.name)} node(s)${a.basis === "inferred" ? " · inferred by the model, not described as a procedure in the papers" : ""}">
+          <input type="checkbox" data-ap="${esc(a.name)}" ${apHidden.has(a.name) ? "" : "checked"}>
+          <span class="dot" style="background:${apColourOf(a.name)}"></span>${esc(a.name)}${a.basis === "inferred" ? " <i style='color:#c0392b'>(inferred)</i>" : ""}</label>`).join("") +
+        `</div></details>`;
+    }).join("");
+  box.querySelectorAll("input[data-mixed]").forEach(cb => cb.indeterminate = true);
+  box.querySelector("#apColour").onchange = e => { apColour = e.target.checked; draw(); };
+  const filtering = () => { if (!apColour) { apColour = true; box.querySelector("#apColour").checked = true; } };   // filtering implies colours
+  box.querySelectorAll("input[data-ap]").forEach(cb => cb.onchange = () => {
+    cb.checked ? apHidden.delete(cb.dataset.ap) : apHidden.add(cb.dataset.ap);
+    filtering();
+    buildApproachFilter(apData).then(draw);   // redraw so the stage checkbox follows
+  });
+  box.querySelectorAll("input[data-stage]").forEach(cb => cb.onchange = () => {
+    stages[+cb.dataset.stage].items.forEach(a => cb.checked ? apHidden.delete(a.name) : apHidden.add(a.name));
+    filtering();
+    buildApproachFilter(apData).then(draw);
+  });
+  const setAll = show => e => {
+    e.preventDefault();
+    apData.approaches.forEach(a => show ? apHidden.delete(a.name) : apHidden.add(a.name));
+    apColour = true;
+    buildApproachFilter(apData).then(draw);
+  };
+  box.querySelector("#apAll").onclick = setAll(true);
+  box.querySelector("#apNone").onclick = setAll(false);
+}
+
 function nodeStyle(n, degree) {
+  const s = baseNodeStyle(n, degree);
+  if (!apColour || !apData) return s;
+  const a = apShownOf(n.id)[0];   // the node's first approach (pipeline order) that is switched on
+  const bg = a ? apColourOf(a) : "#d5d5d5";
+  return { ...s, color: { background: bg, border: "#fff" },
+           ...(s.font && s.font.color ? { font: { ...s.font, color: a ? "#fff" : "#333" } } : {}) };
+}
+
+function baseNodeStyle(n, degree) {
   const base = { size: 8 + Math.min(20, degree * 1.5), font: { size: 12 }, borderWidth: 1, shape: "dot" };
   if (n.type === "paper" && n.in_kb)
     return { ...base, shape: "box", margin: 8, color: { background: COLORS.paper, border: "#fff" },
              font: { color: "#fff", size: 14, bold: true } };
+  if (n.type === "paper" && n.recommended)   // a paper to download next (tab 📥 To download)
+    return { ...base, shape: "box", margin: 6, borderWidth: 2, shapeProperties: { borderDashes: [5, 4] },
+             color: { background: "#fff3e0", border: "#d9480f" }, font: { color: "#7a2e00", size: 12 } };
   if (n.type === "paper") {  // references: darker = more important (size and border unchanged; ★ marks importance)
     const rank = IMP_RANK[n.importance] || 0;
     const bg = isMustRead(n) ? "#d9480f" : isClassic(n) ? "#1f3f99" : rank >= 1 ? "#8fa8e6" : "#c9d5f2";
@@ -751,6 +877,7 @@ function nodeLabel(n) {
   let label = n.label.length > 40 ? n.label.slice(0, 38) + "…" : n.label;
   const mark = n.type === "paper" && !n.in_kb ? refMark(n) : n.type === "method" ? methodMark(n) : "";
   if (mark) label = mark + " " + label;
+  if (n.recommended) label = "📥 " + label;
   if (n.type === "paper" && n.in_kb && n.roles && n.roles.length) label += "\n" + n.roles.map(r => ROLE_LABELS[r] || r).join(" · ");
   return label;
 }
@@ -759,15 +886,21 @@ function nodeLabel(n) {
 function buildFilters() {
   const present = new Set(graphData.nodes.map(n => n.type));
   const types = Object.keys(COLORS).filter(t => present.has(t));
+  const nRec = graphData.nodes.filter(n => n.recommended).length;
   document.getElementById("filters").innerHTML =
     `<div style="font-size:12px;margin-bottom:2px">Node types: <a href="#" id="typesAll">select all</a> ·
       <a href="#" id="typesNone">select none</a></div>` +
     types.map(t =>
     `<label><input type="checkbox" data-t="${t}" ${hidden.has(t) ? "" : "checked"}>
-      <span class="dot" style="background:${COLORS[t]}"></span>${LABELS[t]}</label>`).join("");
-  document.querySelectorAll("#filters input").forEach(cb => cb.onchange = () => {
+      <span class="dot" style="background:${COLORS[t]}"></span>${LABELS[t]}</label>`).join("") +
+    (nRec ? `<label title="Papers to download next (tab 📥 To download): shown even when references are hidden">
+      <input type="checkbox" id="recShow" ${recShow ? "checked" : ""}>
+      <span class="dot" style="background:#fff3e0;border:2px dashed #d9480f"></span>📥 Recommended downloads (${nRec})</label>` : "");
+  document.querySelectorAll("#filters input[data-t]").forEach(cb => cb.onchange = () => {
     cb.checked ? hidden.delete(cb.dataset.t) : hidden.add(cb.dataset.t); draw();
   });
+  const rs = document.getElementById("recShow");
+  if (rs) rs.onchange = () => { recShow = rs.checked; draw(); };
   const setAll = show => e => {   // every node type on or off at once
     e.preventDefault();
     types.forEach(t => show ? hidden.delete(t) : hidden.add(t));
@@ -775,6 +908,7 @@ function buildFilters() {
   };
   document.getElementById("typesAll").onclick = setAll(true);
   document.getElementById("typesNone").onclick = setAll(false);
+  buildApproachFilter();
 }
 
 // withRefs: also the cited works outside the project (papers view only; in the concepts view they have no
@@ -782,12 +916,14 @@ function buildFilters() {
 function visible(withRefs = false) {
   const q = document.getElementById("search").value.trim().toLowerCase();
   const showRefs = withRefs ? document.getElementById("showRefs").value : "none";
-  const refVisible = n => showRefs === "all" || (showRefs === "important" && isImportantRef(n));
+  const refVisible = n => showRefs === "all" || (showRefs === "important" && isImportantRef(n)) || (recShow && n.recommended);
   const role = document.getElementById("roleFilter").value;
   const shownPapers = new Set([...papersShown()].filter(id => role === "all"
     || (graphData.nodes.find(n => n.id === id)?.roles || []).includes(role)));
   let nodes = graphData.nodes.filter(n => !hidden.has(n.type) && (n.type !== "paper" || n.in_kb || refVisible(n))
                                       && !(n.type === "paper" && n.in_kb && !shownPapers.has(n.id)));
+  if (apColour && apData)   // approach filter: a node of approaches that are all switched off is hidden
+    nodes = nodes.filter(n => { const all = apData.nodes[n.id]; return !all || !all.length || all.some(a => !apHidden.has(a)); });
   const ids = new Set(nodes.map(n => n.id));
   // only what the shown papers say
   let edges = graphData.edges.filter(e => ids.has(e.source) && ids.has(e.target) && e.papers.some(p => shownPapers.has(p)));
@@ -800,7 +936,7 @@ function visible(withRefs = false) {
   }
   // drop non-paper nodes without any edge
   const linked = new Set(edges.flatMap(e => [e.source, e.target]));
-  nodes = nodes.filter(n => linked.has(n.id) || (n.type === "paper" && n.in_kb));
+  nodes = nodes.filter(n => linked.has(n.id) || (n.type === "paper" && n.in_kb) || (recShow && n.recommended && !q));
   return { nodes, edges };
 }
 
@@ -1200,8 +1336,9 @@ function draw() {
         e.kind === "statement" ? showStatement(e) : e.kind === "findingOf" ? showDetail(e.target) : e.kind ? showSuperEdge(e) : showEdge(e);
       }
     });
-    network.on("doubleClick", p => {   // supernode view: open or close a paper
+    network.on("doubleClick", p => {   // supernode view: open or close a paper; a method: enter its atomic steps
       const n = p.nodes.length && graphData.nodes.find(x => x.id === p.nodes[0]);
+      if (n && n.type === "method") return enterSupernode(n);
       if (!superLevel() || !n || n.type !== "paper" || !n.in_kb) return;
       expanded.has(n.id) ? expanded.delete(n.id) : expanded.add(n.id);
       draw();
@@ -1239,10 +1376,10 @@ function highlightSubgraph(ids) {
 const list = (title, arr) => arr && arr.length ? `<div class="kv"><div class="k">${title}</div><ul>${arr.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
 const kv = (k, v) => v ? `<div class="kv"><div class="k">${k}</div>${v}</div>` : "";
 
-async function showDetail(id) {
+async function showDetail(id, into) {   // into: render there instead of the Details tab (the tab stays as it is)
   const n = graphData.nodes.find(x => x.id === id);
   if (!n) return;
-  const el = showTab("detail");
+  const el = into || showTab("detail");
   if (n.type === "paper" && n.in_kb) {
     const p = await (await fetch(`/api/papers/${encodeURIComponent(id)}`)).json();
     const m = p.metadata, c = m.citations;
@@ -1313,6 +1450,9 @@ async function showDetail(id) {
             Object.entries(n.ref_notes).sort(([, a], [, b]) => (b.in_text ?? -1) - (a.in_text ?? -1)).map(([p, v]) =>
               `<li><a href="#" data-id="${esc(p)}">${name(p)}</a>${v.in_text != null ? ` · ${v.in_text}× in the text` : ""} ${citoBadges(v.cito)}</li>`).join("")}</ul></div>` : "");
     }
+    if (n.type === "method") extra = (await enterSupernodeBlock(n)) + extra;
+    if (n.recommended) extra = `<div class="notice" style="margin:6px 0"><b>📥 Recommended download</b> (#${n.rec_rank})<br>${n.recommended.map(esc).join("<br>")}
+      <div style="margin-top:4px"><a href="${esc(n.rec_url || (n.rec_doi ? "https://doi.org/" + n.rec_doi : "https://scholar.google.com/scholar?q=" + encodeURIComponent(n.label)))}" target="_blank">open the paper ↗</a></div></div>` + extra;
     if (n.summaries) extra += methodSummaries(n);
     el.innerHTML = `
       <span class="tag" style="background:${COLORS[n.type]};color:#fff">${LABELS[n.type] || n.type}${n.type === "paper" ? " (reference only)" : ""}</span>
@@ -1438,12 +1578,182 @@ function referencesBlock(refs) {
 }
 
 function methodSummaries(n) {
-  const items = Object.values(n.summaries).sort((a, b) => (EMPH_RANK[b.emphasis] || 0) - (EMPH_RANK[a.emphasis] || 0));
+  const items = Object.entries(n.summaries).map(([pid, x]) => ({ ...x, pid }))
+    .sort((a, b) => (EMPH_RANK[b.emphasis] || 0) - (EMPH_RANK[a.emphasis] || 0));
   return `<div class="kv"><div class="k">Methodology (${items.length} paper(s))</div>${items.map(x => `
     <div class="msum">${EMPH_LABEL[x.emphasis] ? `<span class="badge star">${EMPH_LABEL[x.emphasis]}</span>` : ""}
       <div class="p">${esc(x.paper)}</div>
       ${x.key_idea ? `<div>${esc(x.key_idea)}</div>` : ""}
-      ${x.steps && x.steps.length ? `<ol>${x.steps.map(st => `<li>${esc(st)}</li>`).join("")}</ol>` : ""}</div>`).join("")}</div>`;
+      ${x.steps && x.steps.length ? `<ol>${x.steps.map(st => `<li>${esc(st)}</li>`).join("")}</ol>
+        <button class="atomBtn" data-pid="${esc(x.pid)}" data-m="${esc(n.label)}" title="Break the steps into one-line operations, each with the sentence it comes from; opens as its own subgraph">⚛ Atomic steps</button>` : ""}</div>`).join("")}</div>`;
+}
+
+// ---------- Atomic layer of a method (atoms.py) ----------
+// The method is a supernode: its subgraph has one supernode per step (vis cluster), the atoms inside a step, and
+// the data items. An atom is a hyperedge: drawn as a node with every input pointing in and every output out.
+let atomNet = null, atomCur = null;
+const STEP_COL = ["#3b6fe0", "#8e44ad", "#16a085", "#c0392b", "#d68910", "#2c3e50", "#7f8c8d"];
+document.addEventListener("click", e => {
+  const b = e.target.closest(".atomBtn");
+  if (b) { e.preventDefault(); openAtoms(b.dataset.pid, b.dataset.m); }
+});
+document.getElementById("atomBack").onclick = () => { document.getElementById("atomView").hidden = true; };
+document.getElementById("atomCollapse").onchange = e => atomClusters(e.target.checked);
+document.getElementById("atomRebuild").onclick = () => atomCur && buildAtoms(atomCur.pid, atomCur.method);
+
+function atomMessage(html) {
+  if (atomNet) { atomNet.destroy(); atomNet = null; }
+  document.getElementById("atomGraph").innerHTML = `<div style="padding:30px;max-width:600px">${html}</div>`;
+}
+
+async function openAtoms(pid, method) {
+  atomCur = { pid, method };
+  document.getElementById("atomView").hidden = false;
+  document.getElementById("atomTitle").textContent = method;
+  document.getElementById("atomStats").textContent = "";
+  const r = await fetch(`/api/atoms?paper_id=${encodeURIComponent(pid)}&method=${encodeURIComponent(method)}`);
+  const d = r.ok ? await r.json() : { atoms: null };
+  if (d.atoms) return renderAtoms(d);
+  atomMessage(`<p>No atomic layer for <b>${esc(method)}</b> yet.</p>
+    <p style="color:var(--muted)">The key methods (proposed / core) of every paper are atomized when the paper is processed;
+    papers processed before are done in the background as the daily quota allows. Other methods, or to have it now:
+    the button traces each step through the paper and the works it cites, then asks the layer model (one request).</p>
+    <button class="primary" id="atomBuildNow">Build atomic steps now</button>`);
+  document.getElementById("atomBuildNow").onclick = () => buildAtoms(pid, method);
+}
+
+async function buildAtoms(pid, method) {
+  atomMessage("⏳ Tracing the steps through the citations and asking the model … (a minute or two)");
+  let r;
+  try { r = await fetch(`/api/atoms/build?paper_id=${encodeURIComponent(pid)}&method=${encodeURIComponent(method)}`, { method: "POST" }); }
+  catch { return atomMessage(`<span style="color:var(--danger)">The server does not answer.</span>`); }
+  if (!r.ok) {
+    const err = (await r.json().catch(() => ({}))).detail || r.statusText;
+    return atomMessage(`<span style="color:var(--danger)">${esc(err)}</span>`);
+  }
+  renderAtoms(await r.json());
+}
+
+const wrapText = (t, w) => (t || "").split(" ").reduce((lines, word) => {
+  const last = lines[lines.length - 1];
+  if (last !== undefined && (last + " " + word).length <= w) lines[lines.length - 1] = last + " " + word; else lines.push(word);
+  return lines;
+}, []).slice(0, 4).join("\n");
+
+function renderAtoms(d) {
+  const A = d.atoms, ev = Object.fromEntries(A.evidence.map(e => [e.id, e]));
+  const atomsAll = A.steps.flatMap(s => s.atoms);
+  document.getElementById("atomTitle").textContent = `${A.method} — ${A.paper}`;
+  document.getElementById("atomStats").textContent =
+    `${A.steps.length} steps · ${atomsAll.length} atoms (${atomsAll.filter(a => a.basis === "inferred").length} inferred) · ${A.data.length} data items`;
+  const nodes = [], edges = [];
+  A.steps.forEach(s => s.atoms.forEach((a, j) => {
+    const inf = a.basis === "inferred";
+    nodes.push({ id: a.id, step: s.n, label: `${s.n}.${j + 1}  ${wrapText(a.action, 28)}`, shape: "box", margin: 7,
+      font: { size: 12, color: inf ? "#1d2330" : "#fff" }, borderWidth: 3,
+      color: inf ? { background: "#fff", border: "#d9480f" } : { background: "#2e8b57", border: STEP_COL[(s.n - 1) % 7] },
+      shapeProperties: { borderDashes: inf ? [5, 4] : false }, title: a.code });
+  }));
+  A.data.forEach(x => nodes.push({ id: "data:" + x.name, label: x.name, shape: "dot", size: 7,
+    color: "#9aa5b8", font: { size: 11, color: "#4b5563" }, title: x.description || x.name }));
+  d.graph.edges.forEach((e, i) => edges.push({ id: "e" + i, from: e.from, to: e.to, arrows: "to",
+    color: { color: e.kind === "in" ? "#9aa5b8" : "#2e8b57" }, width: e.kind === "in" ? 1 : 1.5 }));
+  atomMessage("");
+  document.getElementById("atomGraph").innerHTML = "";
+  const nodesDS = new vis.DataSet(nodes);
+  atomNet = new vis.Network(document.getElementById("atomGraph"), { nodes: nodesDS, edges: new vis.DataSet(edges) }, {
+    layout: { hierarchical: { direction: "LR", sortMethod: "directed", levelSeparation: 200, nodeSpacing: 80 } },
+    physics: false, interaction: { hover: true, tooltipDelay: 150 },
+    edges: { smooth: { type: "cubicBezier", forceDirection: "horizontal" } },
+  });
+  atomNet._A = A; atomNet._ds = nodesDS;
+  atomNet._single = new Map();   // step n -> original look of its only atom while the step is shown as a supernode
+  atomNet.on("click", p => {
+    const id = p.nodes[0];
+    if (!id) return;
+    if (stepOfNode(id)) return showAtomStep(A, stepOfNode(id));
+    if (String(id).startsWith("data:")) return showAtomData(A, String(id).slice(5));
+    showAtom(A, ev, id);
+  });
+  atomNet.on("doubleClick", p => {
+    const id = p.nodes[0];
+    if (!id) return;
+    if (stepOfNode(id)) { openStep(stepOfNode(id)); return; }
+    const s = A.steps.find(x => x.atoms.some(a => a.id === id));
+    if (s) clusterStep(s);
+  });
+  atomClusters(document.getElementById("atomCollapse").checked);
+}
+
+// the step a node stands for when it is a step supernode (a vis cluster, or the only atom of a step dressed as one)
+function stepOfNode(id) {
+  if (atomNet.isCluster(id)) return +String(id).slice(4);
+  for (const [n, orig] of atomNet._single) if (orig.id === id) return n;
+  return 0;
+}
+function clusterStep(s) {   // one step as a supernode: its atoms collapse into one box; edges to data items stay
+  if (!atomNet || atomNet.isCluster("step" + s.n) || atomNet._single.has(s.n)) return;
+  const inf = s.atoms.filter(a => a.basis === "inferred").length;
+  const look = { label: `Step ${s.n}  (${s.atoms.length} atom${s.atoms.length > 1 ? "s" : ""}${inf ? `, ${inf} inferred` : ""})\n${wrapText(s.text, 34)}`,
+    shape: "box", margin: 10, borderWidth: 3, font: { size: 13, color: "#fff" }, shapeProperties: { borderDashes: false },
+    color: { background: STEP_COL[(s.n - 1) % 7], border: "#1d2330" } };
+  if (s.atoms.length === 1) {   // vis clusters need two nodes: the only atom takes the supernode's look instead
+    const orig = atomNet._ds.get(s.atoms[0].id);
+    atomNet._single.set(s.n, orig);
+    atomNet._ds.update({ id: orig.id, ...look });
+    return;
+  }
+  atomNet.cluster({ joinCondition: o => o.step === s.n, clusterNodeProperties: { id: "step" + s.n, ...look } });
+}
+function openStep(n) {
+  if (atomNet.isCluster("step" + n)) atomNet.openCluster("step" + n);
+  else if (atomNet._single.has(n)) { atomNet._ds.update(atomNet._single.get(n)); atomNet._single.delete(n); }
+}
+function atomClusters(collapse) {
+  if (!atomNet) return;
+  atomNet._A.steps.forEach(s => collapse ? clusterStep(s) : openStep(s.n));
+  atomNet.fit();
+}
+
+function evidenceBlock(ids, ev) {
+  const list = ids.map(x => ev[x]).filter(Boolean);
+  if (!list.length) return `<div style="color:var(--muted)">no evidence sentence</div>`;
+  // tables and pages read from a scan are long: the start, and the rest on demand (Markdown / LaTeX as written)
+  const body = e => e.text.length > 400
+    ? `<details><summary>${esc(e.text.slice(0, 200))} …</summary><div class="atomCode">${esc(e.text)}</div></details>`
+    : `“${esc(e.text)}”`;
+  return list.map(e => `<div class="mention" style="cursor:default">${body(e)}
+    <div class="src">[${e.id}] <a href="#" data-id="${esc(e.paper_id)}">${esc(e.paper)}</a>${e.page ? `, p. ${e.page}` : ""}${e.section ? ` · ${esc(e.section)}` : ""}${e.hop ? ` · via citation (hop ${e.hop})` : ""}</div></div>`).join("");
+}
+
+function showAtom(A, ev, id) {
+  const s = A.steps.find(x => x.atoms.some(a => a.id === id)), a = s.atoms.find(x => x.id === id);
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:${a.basis === "inferred" ? "#d9480f" : "#2e8b57"};color:#fff">Atom · ${a.basis}</span>
+    <h3>${esc(a.action)}</h3>
+    ${kv("Method / step", `${esc(A.method)} · step ${s.n}: ${esc(s.text)}`)}
+    ${kv("Code (one line)", `<div class="atomCode">${esc(a.code)}</div>`)}
+    ${kv("Hyperedge", `<b>in:</b> ${a.inputs.map(esc).join(", ") || "–"}<br><b>out:</b> ${a.outputs.map(esc).join(", ") || "–"}`)}
+    ${a.missing ? kv("Missing detail", `<span style="color:#d9480f">${esc(a.missing)}</span>`) : ""}
+    ${kv("Evidence", evidenceBlock(a.evidence, ev))}`;
+  bindNodeLinks(el);
+}
+function showAtomStep(A, n) {
+  const s = A.steps.find(x => x.n === n);
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:#1d2330;color:#fff">Step supernode</span>
+    <h3>Step ${n}: ${esc(s.text)}</h3>${kv("Method", esc(A.method))}
+    ${kv(`Atoms (${s.atoms.length})`, `<ol>${s.atoms.map(a => `<li>${esc(a.action)} ${a.basis === "inferred" ? "<i style='color:#d9480f'>(inferred)</i>" : ""}<div class="atomCode">${esc(a.code)}</div></li>`).join("")}</ol>`)}
+    <p style="color:var(--muted);font-size:12px">Double-click the supernode to open it.</p>`;
+}
+function showAtomData(A, name) {
+  const x = A.data.find(d => d.name === name) || { name, description: "" };
+  const all = A.steps.flatMap(s => s.atoms.map((a, j) => ({ ...a, tag: `${s.n}.${j + 1}` })));
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:#9aa5b8;color:#fff">Data item</span><h3>${esc(name)}</h3>
+    ${x.description ? `<p>${esc(x.description)}</p>` : ""}
+    ${kv("Written by", all.filter(a => a.outputs.includes(name)).map(a => `${a.tag} ${esc(a.action)}`).join("<br>") || "– (an input of the method)")}
+    ${kv("Read by", all.filter(a => a.inputs.includes(name)).map(a => `${a.tag} ${esc(a.action)}`).join("<br>") || "– (a result of the method)")}`;
 }
 
 function showMethodology() {
@@ -1533,7 +1843,7 @@ function showTab(name) {
   document.getElementById("findPane").hidden = name !== "find";
   document.getElementById("papersPane").hidden = name !== "papers";
   if (name === "find") document.getElementById("findInput").focus();
-  if (name === "papers") { document.getElementById("taskInput").focus(); if (!paperState.results && !paperResults.innerHTML) loadManual().then(() => { if (!paperState.results && !document.getElementById("paperSearching")) renderPapers(); }); }
+  if (name === "papers") renderRecommended();
   return document.getElementById("detail");
 }
 document.getElementById("tabDetail").onclick = () => showTab("detail");
@@ -1555,337 +1865,225 @@ async function renderApproaches() {
       (one LLM request per group of up to 15 papers) after papers are processed and on start.</p>`;
     return;
   }
-  const paperLinks = ps => ps.map(p => `<a href="#" data-node="${esc(p.id)}" title="${esc(p.title)}">${esc(p.title.length > 60 ? p.title.slice(0, 58) + "…" : p.title)}</a>`).join("<br>") || "<span style='color:var(--muted)'>–</span>";
+  // The approach x role matrix as a heat map: rows = approaches, columns = roles, a cell = how many papers play
+  // that role for that approach (empty cells are gaps). Clicking a cell lists its papers below the table; clicking a
+  // paper or a pool entry selects and centres its node in the graph and shows its details below - the table stays.
+  const max = Math.max(1, ...m.approaches.flatMap(a => m.roles.map(r => a.papers[r].length)));
+  const SHORT = { problem: "problem", theory: "theory", method: "method", benchmark: "data / bench.", review: "review" };
+  const cell = (a, i, r) => {
+    const n = a.papers[r].length;
+    const bg = n ? `rgba(37,99,235,${(0.12 + 0.68 * n / max).toFixed(2)})` : "transparent";
+    return `<td class="apCell" data-a="${i}" data-r="${r}" title="${esc(a.name)} × ${ROLE_HEAD[r] || r}: ${n} paper(s)"
+      style="text-align:center;cursor:pointer;padding:5px 4px;border:1px solid var(--line, #ddd);background:${bg};
+      color:${n / max > 0.55 ? "#fff" : "inherit"};font-weight:${n ? 600 : 400}">${n || '<span style="color:#c0392b">–</span>'}</td>`;
+  };
+  // The pipeline: the project's stages in order (segments.assign_stages), each with its approaches - approaches of one
+  // stage are parallel alternatives, a later stage consumes the output of an earlier one
+  const stageList = (m.stages || []).length ? m.stages : [{ name: "", description: "", position: 1 }];
+  const inStage = s => m.approaches.map((a, i) => [a, i]).filter(([a]) => (m.stages || []).length ? a.stage === s.name : true);
+  const unstaged = (m.stages || []).length ? m.approaches.map((a, i) => [a, i]).filter(([a]) => !m.stages.some(s => s.name === a.stage)) : [];
+  const methodsOf = a => a.papers.method.length + a.papers.benchmark.length;   // usable methods and data
+  const chip = ([a, i]) => `<span class="apChip" data-a="${i}" title="${esc(a.description)}" style="display:inline-block;
+    margin:2px 3px;padding:2px 7px;border-radius:10px;cursor:pointer;font-size:11px;border:1px solid #2563eb;
+    background:${methodsOf(a) ? "#e8efff" : "#fff"};${methodsOf(a) ? "" : "border-style:dashed"}">${esc(a.name)}
+    <b style="color:${methodsOf(a) ? "#2563eb" : "#c0392b"}">${methodsOf(a) || "–"}</b></span>`;
+  const pipeline = (m.stages || []).length ? `<div id="apPipeline" style="margin:4px 0 10px">${stageList.map((s, k) => `
+      ${k ? '<div style="text-align:center;color:#2563eb;font-size:16px;line-height:14px">▼</div>' : ""}
+      <div style="border:1px solid #2563eb;border-radius:6px;padding:5px 6px;background:var(--panel, #fff)">
+        <div style="font-size:12px;font-weight:600">${s.position}. ${esc(s.name)}
+          ${inStage(s).length > 1 ? '<span style="font-weight:400;color:var(--muted)">· alternatives</span>' : ""}</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(s.description)}</div>
+        ${inStage(s).map(chip).join("") || '<span style="font-size:11px;color:#c0392b">no approach yet</span>'}
+      </div>`).join("")}
+      ${unstaged.length ? `<div style="font-size:11px;margin-top:4px">Not assigned yet: ${unstaged.map(chip).join("")}</div>` : ""}
+      <div style="font-size:11px;color:var(--muted);margin-top:3px">Number in a chip = papers that offer usable methods or
+        data for it; dashed, <span style="color:#c0392b">–</span> = none yet.</div></div>` : "";
+  const rowOf = ([a, i]) => `<tr><td class="apName" data-a="${i}" title="${esc(a.description)}"
+        style="padding:5px 6px 5px 0;cursor:pointer;border-bottom:1px solid var(--line, #eee)">${esc(a.name)}</td>
+        ${m.roles.map(r => cell(a, i, r)).join("")}</tr>`;
+  const stageHead = s => s.name ? `<tr><td colspan="${m.roles.length + 1}" style="padding:7px 4px 3px;font-weight:600;
+        font-size:12px;color:#2563eb;border-bottom:2px solid #2563eb">${s.position}. ${esc(s.name)}</td></tr>` : "";
+  pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">The pipeline that reaches the project's
+    goal: stages in order, each with its approaches (algorithm families; approaches of one stage are alternatives).
+    Below, per stage, approach × the role papers play for it: a number = papers, darker = more,
+    <span style="color:#c0392b">–</span> = gap. Click a number for its papers, an approach for its description and
+    algorithm pool, a paper or entry to show it in the graph.</p>
+    ${pipeline}
+    <table id="apMatrix" style="font-size:12px;border-collapse:collapse;width:100%">
+      <tr><th style="text-align:left;padding:4px">Approach</th>${m.roles.map(r =>
+        `<th style="padding:4px;font-weight:600" title="${ROLE_HEAD[r] || r}">${SHORT[r] || r}</th>`).join("")}</tr>
+      ${stageList.map(s => stageHead(s) + inStage(s).map(rowOf).join("")).join("")}
+      ${unstaged.length ? `<tr><td colspan="${m.roles.length + 1}" style="padding:7px 4px 3px;font-weight:600;font-size:12px;
+        color:var(--muted)">Not assigned to a stage yet</td></tr>` + unstaged.map(rowOf).join("") : ""}
+    </table>
+    <div id="apSel" style="margin-top:10px"></div>
+    <div id="apDetail" style="margin-top:10px;border-top:1px solid var(--line, #ddd)"></div>`;
+  const sel = pane.querySelector("#apSel"), detail = pane.querySelector("#apDetail");
+  const nodeLink = (id, label, title = "") => `<a href="#" data-node="${esc(id)}" title="${esc(title || label)}">${esc(label)}</a>`;
   const pool = (xs, kind) => xs.length ? `<div style="margin-top:4px"><b>${kind}</b>: ` + xs.slice(0, 25).map(x =>
-    `<a href="#" data-node="${esc(x.id)}" title="mentioned in ${x.papers} section(s) of this approach">${esc(x.label)}</a>`).join(", ") +
+    nodeLink(x.id, x.label, `mentioned in ${x.papers} section(s) of this approach`)).join(", ") +
     (xs.length > 25 ? ` <span style="color:var(--muted)">+${xs.length - 25} more</span>` : "") + "</div>" : "";
-  pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">The ways of solving the project's research
-    problem, found from the introductions. Per approach: which papers offer what (a paper can serve several approaches),
-    and the algorithm pool: the methods, datasets and metrics mentioned in the sections about it.</p>` +
-    m.approaches.map(a => `<div class="kv" style="margin-bottom:12px"><div class="k" style="font-size:14px">${esc(a.name)}</div>
-      <div style="font-size:12px;margin-bottom:4px">${esc(a.description)}</div>
-      <table style="font-size:12px;border-collapse:collapse;width:100%">${m.roles.map(r =>
-        `<tr><td style="vertical-align:top;padding:2px 6px 2px 0;white-space:nowrap;color:var(--muted)">${ROLE_HEAD[r] || r}</td>
-         <td style="padding:2px 0">${paperLinks(a.papers[r])}</td></tr>`).join("")}</table>
-      <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div></div>`).join("");
-  pane.querySelectorAll("a[data-node]").forEach(el => el.onclick = e => {
-    e.preventDefault(); showTab("detail"); showDetail(el.dataset.node);
+  const mark = el => {   // the clicked cell or approach stays marked
+    pane.querySelectorAll(".apCell, .apName").forEach(x => x.style.outline = "");
+    el.style.outline = "2px solid #f39c12";
+  };
+  const bindNodes = root => root.querySelectorAll("a[data-node]").forEach(el => el.onclick = e => {
+    e.preventDefault();
+    const id = el.dataset.node;
+    // select and centre the node (when the graph filters hide it, only its details are shown)
+    const inGraph = network && nodesDS.get(id);
+    if (inGraph) { network.selectNodes([id]); network.focus(id, { scale: 1.1, animation: true }); }
+    showDetail(id, detail).then(() => {
+      if (!inGraph) detail.insertAdjacentHTML("afterbegin", `<p style="font-size:12px;color:var(--muted)">Not in the
+        current graph view (hidden by the filters or "Papers shown"): details only.</p>`);
+    });
+    detail.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  pane.querySelectorAll(".apCell").forEach(td => td.onclick = () => {
+    const a = m.approaches[+td.dataset.a], r = td.dataset.r, ps = a.papers[r];
+    mark(td);
+    sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)} × ${ROLE_HEAD[r] || r} (${ps.length})</div>` +
+      (ps.length ? `<ul style="margin:4px 0;padding-left:18px">${ps.map(p => `<li>${nodeLink(p.id, p.title)}</li>`).join("")}</ul>`
+                 : `<p class="empty">No paper plays this role for this approach yet: a gap.</p>`);
+    bindNodes(sel);
+    if (ps.length && network) {   // the cell's papers highlighted in the graph
+      const shown = ps.map(p => p.id).filter(id => nodesDS.get(id));
+      if (shown.length) network.selectNodes(shown);
+    }
+  });
+  pane.querySelectorAll(".apChip").forEach(ch => ch.onclick = () => {   // a chip in the pipeline: its row in the table
+    const td = pane.querySelector(`.apName[data-a="${ch.dataset.a}"]`);
+    td.click();
+    td.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  pane.querySelectorAll(".apName").forEach(td => td.onclick = () => {
+    const a = m.approaches[+td.dataset.a];
+    mark(td);
+    sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)}</div><div style="font-size:12px">${esc(a.description)}</div>
+      <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div>`;
+    bindNodes(sel);
   });
 }
 
-// ---------- Find papers for a task (discover.py) ----------
-const paperResults = document.getElementById("paperResults"), taskInput = document.getElementById("taskInput");
-let paperState = { results: null, errors: {}, selected: new Set(), manual: [], message: "" };
+// ---------- Papers to download next (discover.recommended) ----------
+// The download list, works whose details a method's atomic steps miss, and references several papers here cite.
+// They are graph nodes too (marked 📥; filter "Recommended downloads").
 const jsonPost = (url, body, method = "POST") =>
   fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+let recShow = true;   // the "Recommended downloads" filter
 
-async function loadManual() {
-  try { paperState.manual = await (await fetch("/api/manual")).json(); } catch { paperState.manual = []; }
-}
-
-function candBadges(p) {
-  const b = [];
-  if (p.in_project) b.push('<span class="badge grey">already in this project</span>');
-  if (p.important) b.push(`<span class="badge classic" title="${esc(p.important)}">★ important</span>`);
-  if (p.downloadable === "yes") b.push(`<span class="badge ok">free PDF${p.preprint_only ? " (preprint version)" : ""}</span>`);
-  else if (p.downloadable === "maybe") b.push('<span class="badge warn" title="Only a publisher PDF link is known: Download tries it; if it needs a subscription, the paper goes on the manual list">publisher PDF (may need access)</span>');
-  else if (p.important && !p.in_project) b.push('<span class="badge must" title="Important, but no free PDF is known: download it with your university access">★ download manually</span>');
-  else b.push('<span class="badge warn">no free PDF: manual download</span>');
-  if (p.on_manual_list) b.push('<span class="badge grey">on the manual list</span>');
-  return b.join("");
-}
-
-function manualBlock() {
-  const m = paperState.manual;
-  if (!m.length) return "";
-  return `<div class="kv"><div class="k">📌 To download manually (${m.length})</div>
-    <div style="color:var(--muted);font-size:12px">Download these with your university access, put the PDFs into the
-      project folder and click Update. A paper leaves this list once it is in the knowledge base.</div>
-    ${m.map(x => `<div class="manual"><a href="#" data-unmark="${esc(x.key)}" title="Remove from this list" style="float:right">✕</a>
-      <a href="${esc(x.url || (x.doi ? "https://doi.org/" + x.doi : "#"))}" target="_blank">${esc(x.title)}</a>
-      <div style="color:var(--muted);font-size:12px">${esc([x.year, x.venue].filter(Boolean).join(" · "))}${x.reason ? " · " + esc(x.reason) : ""}</div></div>`).join("")}</div>`;
-}
-
-function renderPapers() {
-  const st = paperState;
-  if (!st.results) {
-    paperResults.innerHTML = `<p class="empty">Describe a research task or question (e.g. "LLM agents for transition
-      state search"). <b>Search</b> lists the papers that match in Semantic Scholar, OpenAlex (by words and by meaning), arXiv and
-      recent journal articles (Crossref), ranked by meaning. <b>★ Key papers</b> picks the 5-10 papers to read first and says what
-      role each plays (foundational, state of the art, benchmark, survey, recent advance).
-      Tick papers to download their free PDFs into this project; important papers without a free PDF are marked
-      for manual download.</p>${manualBlock()}`;
-  } else {
-    const errs = Object.keys(st.errors || {});
-    const n = st.selected.size;
-    const missing = st.results.filter(p => p.important && p.downloadable === "no" && !p.in_project).length;
-    paperResults.innerHTML = `
-      ${st.message ? `<div class="notice">${st.message}</div>` : ""}
-      ${errs.length ? `<div class="notice">Not reachable now: ${errs.map(esc).join(", ")} (results come from the other sources)</div>` : ""}
-      <div class="btnrow" style="margin:8px 0">
-        <button id="dlBtn" class="primary" ${n ? "" : "disabled"}>⬇ Download selected (${n})</button>
-        <button id="markBtn" ${n ? "" : "disabled"} title="Put the selected papers on the manual-download list">📌 Mark for manual download</button>
-      </div>
-      <div style="color:var(--muted);font-size:12px">${st.mode === "key"
-        ? `${st.results.length} key papers, chosen from ${st.stats.found} found (${st.stats.snowball} via citations of the most relevant ones) · searched: ${st.queries.map(q => "“" + esc(q) + "”").join(", ")}`
-        : `${st.results.length} papers, most relevant first`} · ${missing} important without a free PDF</div>
-      ${st.mode === "key" && (st.readings || []).length ? `<div style="font-size:12px;margin-top:4px"><b>Read as</b>
-        <span style="color:var(--muted)">(click the one you mean to search with it):</span>
-        ${st.readings.map(r => `<div><a href="#" data-reading="${esc(r)}">${esc(r)}</a></div>`).join("")}</div>` : ""}
-      ${(st.notes || []).map(t => `<div class="notice">${esc(t)}</div>`).join("")}
-      ${st.results.map((p, i) => `<div class="cand ${st.selected.has(i) ? "sel" : ""}">
-        <div class="head"><input type="checkbox" data-i="${i}" ${st.selected.has(i) ? "checked" : ""} ${p.in_project ? "disabled" : ""}>
-          <a href="${esc(p.link || "#")}" target="_blank">${esc(p.title)}</a></div>
-        <div class="meta">${esc([p.authors, p.year, p.venue].filter(Boolean).join(" · "))}${p.citations != null ? ` · cited ${p.citations}` : ""}${p.percentile != null ? ` · top ${Math.max(0.1, 100 - 100 * p.percentile).toFixed(1)}% in field/year` : ""} · match ${p.relevance.toFixed(2)}${p.important ? ` · ${esc(p.important)}` : ""}</div>
-        ${p.role ? `<div class="why"><span class="badge role">${esc(p.role)}</span> ${esc(p.why || "")}</div>` : ""}
-        <div class="badges">${candBadges(p)}</div>
-        ${p.abstract ? `<details><summary>Abstract</summary>${esc(p.abstract)}…</details>` : ""}</div>`).join("")}
-      ${manualBlock()}`;
-    paperResults.querySelectorAll("input[data-i]").forEach(cb => cb.onchange = () => {
-      cb.checked ? st.selected.add(+cb.dataset.i) : st.selected.delete(+cb.dataset.i);
-      renderPapers();
-    });
-    document.getElementById("dlBtn").onclick = downloadSelected;
-    paperResults.querySelectorAll("[data-reading]").forEach(a => a.onclick = ev => {
-      ev.preventDefault();
-      taskInput.value = a.dataset.reading;
-      keyPapers();
-    });
-    document.getElementById("markBtn").onclick = async () => {
-      const items = [...st.selected].map(i => st.results[i]);
-      st.manual = await (await jsonPost("/api/manual", { items })).json();
-      items.forEach(p => p.on_manual_list = true);
-      st.selected.clear();
-      st.message = `${items.length} paper(s) put on the manual-download list.`;
-      renderPapers();
-    };
-  }
-  paperResults.querySelectorAll("[data-unmark]").forEach(a => a.onclick = async ev => {
+async function renderRecommended() {
+  const pane = document.getElementById("papersPane");
+  pane.innerHTML = `<p class="empty">Ranking the papers to download…</p>`;
+  let recs;
+  try { recs = await (await fetch("/api/recommended")).json(); }
+  catch (e) { pane.innerHTML = `<div class="notice">${esc(errText(e))}</div>`; return; }
+  const manual = recs.filter(r => r.manual), rest = recs.filter(r => !r.manual);
+  const link = r => r.url || (r.doi ? "https://doi.org/" + r.doi : "https://scholar.google.com/scholar?q=" + encodeURIComponent(r.title));
+  const row = (r, i) => `<div class="rec">
+      ${r.manual ? `<a href="#" data-unmark="${esc(r.key)}" title="Remove from the download list" style="float:right">✕</a>`
+                 : `<a href="#" data-mark="${i}" title="Put it on the download list (the Zotero import picks it up)" style="float:right">📌</a>`}
+      <b>${i + 1}.</b> <a href="#" data-node="${esc(r.node)}" title="Show it in the graph">${esc(r.title)}</a>
+      ${r.year ? `<span style="color:var(--muted)">(${esc(r.year)})</span>` : ""}
+      <a href="${esc(link(r))}" target="_blank" title="Open the paper's page">↗</a>
+      <div class="why">${r.reasons.map(esc).join("<br>")}</div></div>`;
+  pane.innerHTML = `<div style="padding:8px 12px">
+    <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Download these with your university access (or
+      save them with the Zotero Connector into the project's collection); they are processed automatically. A paper
+      leaves this list once it is in the knowledge base. In the graph they are marked 📥.</div>
+    <div class="kv"><div class="k">📌 On the download list (${manual.length})</div>${manual.map(row).join("") || "<div class='why'>empty</div>"}</div>
+    <div class="kv"><div class="k">Recommended (${rest.length})</div>
+      <div class="why" style="margin-bottom:4px">Ranked by: details missing from the atomic steps of a key method
+        (method / data citations weigh most), then how many papers here cite it.</div>
+      ${rest.map((r, k) => row(r, manual.length + k)).join("")}</div></div>`;
+  pane.querySelectorAll("[data-node]").forEach(a => a.onclick = ev => { ev.preventDefault(); selectNode(a.dataset.node); });
+  pane.querySelectorAll("[data-unmark]").forEach(a => a.onclick = async ev => {
     ev.preventDefault();
-    paperState.manual = await (await fetch(`/api/manual?key=${encodeURIComponent(a.dataset.unmark)}`, { method: "DELETE" })).json();
-    (paperState.results || []).forEach(p => { if (p.key === a.dataset.unmark) p.on_manual_list = false; });
-    renderPapers();
+    await fetch(`/api/manual?key=${encodeURIComponent(a.dataset.unmark)}`, { method: "DELETE" });
+    await refresh(); renderRecommended();
+  });
+  pane.querySelectorAll("[data-mark]").forEach(a => a.onclick = async ev => {
+    ev.preventDefault();
+    const r = recs[+a.dataset.mark];
+    await jsonPost("/api/manual", { items: [{ key: r.key, title: r.title, doi: r.doi, year: r.year,
+      link: r.doi ? "https://doi.org/" + r.doi : "", important: r.reasons[0] }] });
+    await refresh(); renderRecommended();
   });
 }
 
-async function searchPapers() {
-  const task = taskInput.value.trim();
-  if (!task) return;
-  const btn = document.getElementById("taskBtn");
-  btn.disabled = true;
-  const t0 = Date.now(), text = "Searching 4 sources and ranking by meaning...";
-  paperResults.innerHTML = `<p class="empty" id="paperSearching">${text}</p>`;
-  const tick = setInterval(() => {
-    const el = document.getElementById("paperSearching");
-    if (el) el.textContent = `${text} ${Math.round((Date.now() - t0) / 1000)} s`;
-  }, 1000);
-  try {
-    const yf = document.getElementById("yearFrom").value;
-    const r = await jsonPost("/api/discover", { task, year_from: yf ? +yf : null, question_id: useTemplate() });
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    const data = await r.json();
-    await loadManual();
-    Object.assign(paperState, { mode: "search", results: data.results, errors: data.errors, notes: [],
-                                selected: new Set(), message: "" });
-    renderPapers();
-  } catch (e) {
-    paperResults.innerHTML = `<div class="notice">Search failed: ${esc(errText(e))}</div>`;
-  } finally { clearInterval(tick); btn.disabled = false; }
-}
-
-async function keyPapers() {
-  const task = taskInput.value.trim();
-  if (!task) return;
-  const btns = [document.getElementById("taskBtn"), document.getElementById("keyBtn")];
-  btns.forEach(b => b.disabled = true);
-  const t0 = Date.now();
-  let status = "Starting...";
-  paperResults.innerHTML = `<p class="empty" id="paperSearching">${status}</p>`;
-  const show = () => {
-    const el = document.getElementById("paperSearching");
-    if (el) el.textContent = `${status} ${Math.round((Date.now() - t0) / 1000)} s`;
+// ---------- Node search (right panel) ----------
+const nodeQuery = document.getElementById("nodeQuery"), nodeHits = document.getElementById("nodeHits");
+let hitIds = [], hitOn = 0;
+function searchNodes() {
+  const q = nodeQuery.value.trim().toLowerCase();
+  if (q.length < 2) { nodeHits.hidden = true; return; }
+  const score = n => {
+    const l = n.label.toLowerCase();
+    return (l === q ? 0 : l.startsWith(q) ? 1 : 2) * 10 + (n.type === "paper" && n.in_kb ? 0 : n.type === "method" ? 1 : 2);
   };
-  const tick = setInterval(show, 1000);
+  const hits = graphData.nodes.filter(n => n.label.toLowerCase().includes(q))
+    .sort((a, b) => score(a) - score(b) || a.label.length - b.label.length).slice(0, 40);
+  hitIds = hits.map(n => n.id); hitOn = 0;
+  const shown = nodesDS ? new Set(nodesDS.getIds()) : new Set();
+  nodeHits.innerHTML = hits.length ? hits.map((n, i) => `<div class="hit${i === 0 ? " on" : ""}" data-i="${i}">
+      <span class="dot" style="background:${COLORS[n.type] || "#999"};flex:none"></span>
+      <span>${n.recommended ? "📥 " : ""}${esc(n.label)}</span>
+      <span class="t">${esc(n.type === "paper" ? (n.in_kb ? "paper" : "reference") : (LABELS[n.type] || n.type))}${shown.has(n.id) ? "" : " · hidden"}</span></div>`).join("")
+    : `<div class="hit" style="cursor:default;color:var(--muted)">no node matches</div>`;
+  nodeHits.hidden = false;
+  nodeHits.querySelectorAll(".hit[data-i]").forEach(h => h.onmousedown = ev => { ev.preventDefault(); pickHit(+h.dataset.i); });
+}
+function pickHit(i) {
+  if (!hitIds[i]) return;
+  nodeHits.hidden = true;
+  selectNode(hitIds[i]);
+}
+nodeQuery.addEventListener("input", searchNodes);
+nodeQuery.addEventListener("focus", searchNodes);
+nodeQuery.addEventListener("blur", () => setTimeout(() => { nodeHits.hidden = true; }, 150));
+nodeQuery.addEventListener("keydown", e => {
+  if (nodeHits.hidden) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    hitOn = Math.max(0, Math.min(hitIds.length - 1, hitOn + (e.key === "ArrowDown" ? 1 : -1)));
+    nodeHits.querySelectorAll(".hit").forEach((h, i) => h.classList.toggle("on", i === hitOn));
+    nodeHits.querySelectorAll(".hit")[hitOn]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") { e.preventDefault(); pickHit(hitOn); }
+  else if (e.key === "Escape") nodeHits.hidden = true;
+});
+
+// ---------- Methods as supernodes: which have an atomic layer (atoms.py) ----------
+let atomIndex = null;   // "paper id|method name" -> {atoms, inferred}
+async function loadAtomIndex(force) {
+  if (atomIndex && !force) return atomIndex;
   try {
-    const yf = document.getElementById("yearFrom").value;
-    const r = await jsonPost("/api/discover/key", { task, year_from: yf ? +yf : null, question_id: useTemplate() });
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    const reader = r.body.getReader(), decoder = new TextDecoder();
-    let buffer = "", done = null;
-    while (!done) {  // one JSON event per line: status ... then done / error
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      buffer += decoder.decode(chunk.value, { stream: true });
-      let nl;
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        const event = JSON.parse(buffer.slice(0, nl));
-        buffer = buffer.slice(nl + 1);
-        if (event.type === "status") { status = event.text; show(); }
-        else if (event.type === "error") throw new Error(event.text);
-        else done = event;
-      }
-    }
-    if (!done) throw new Error("The search stopped without a result");
-    await loadManual();
-    Object.assign(paperState, { mode: "key", results: done.results, errors: done.errors, notes: done.notes,
-                                queries: done.queries, readings: done.readings, stats: done.stats, selected: new Set(), message: "" });
-    renderPapers();
-  } catch (e) {
-    paperResults.innerHTML = `<div class="notice">Key papers failed: ${esc(errText(e))}</div>`;
-  } finally { clearInterval(tick); btns.forEach(b => b.disabled = false); }
+    const rows = await (await fetch("/api/atoms/list")).json();
+    atomIndex = Object.fromEntries(rows.map(r => [r.paper_id + "|" + r.method.toLowerCase(), r]));
+  } catch { atomIndex = {}; }
+  return atomIndex;
 }
-
-async function downloadSelected() {
-  const st = paperState, items = [...st.selected].map(i => st.results[i]);
-  if (!confirm(`Download ${items.length} paper(s) into the project's "downloaded" folder and process them (about ${items.length} LLM request(s))?`)) return;
-  const btn = document.getElementById("dlBtn");
-  btn.disabled = true;
-  btn.textContent = "Downloading...";
-  try {
-    const r = await jsonPost("/api/discover/download", { items, process: true });
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    const data = await r.json();
-    const failed = items.filter((p, k) => !data.results[k].ok);
-    items.forEach((p, k) => { if (data.results[k].ok) p.in_project = true; else p.on_manual_list = true; });
-    await loadManual();
-    st.selected.clear();
-    st.message = `Downloaded ${items.length - failed.length} of ${items.length}`
-      + (data.queued ? `; processing ${data.queued} now (see the folder tree).` : ".")
-      + (failed.length ? ` ${failed.length} could not be downloaded and are on the manual list: ${failed.map(p => esc(p.title.slice(0, 60))).join("; ")}.` : "");
-    renderPapers();
-    refreshFolder();
-  } catch (e) {
-    st.message = "Download failed: " + esc(errText(e));
-    renderPapers();
-  }
+// the papers of a method node whose method has atomic steps: [{pid, method, atoms, inferred, paper}]
+async function methodAtoms(n) {
+  const idx = await loadAtomIndex(true);
+  return Object.entries(n.summaries || {}).map(([pid, x]) => {
+    const r = idx[pid + "|" + n.label.toLowerCase()] ||
+      Object.values(idx).find(v => v.paper_id === pid && v.method.toLowerCase().includes(n.label.toLowerCase()));
+    return r ? { pid, method: r.method, atoms: r.atoms, inferred: r.inferred, paper: x.paper } : null;
+  }).filter(Boolean);
 }
-
-document.getElementById("taskBtn").onclick = searchPapers;
-
-// ---------- Question template (question.py): slots linked to ontology terms ----------
-let qState = null;   // {id, template, checks, library, queries}
-const qPanel = document.getElementById("qPanel");
-const SLOT_LABELS = { object_of_interest: "Object of interest", property: "Property / outcome", matrix: "Matrix / setting",
-                      factor: "Factor (independent)", method: "Method" };
-const Q_TYPES = ["effect", "mechanism", "comparison", "method", "prediction", "dataset", "overview", "other"];
-const Q_DOMAINS = ["chemistry", "materials", "physics", "engineering", "energy", "life sciences", "medicine",
-                   "earth and environment", "computer science and AI", "mathematics and statistics", "social sciences", "other"];
-const useTemplate = () => qState && document.getElementById("qUse")?.checked ? qState.id : null;
-
-async function structureQuestion() {
-  const text = taskInput.value.trim();
-  if (!text) return;
-  const btn = document.getElementById("qBtn");
-  btn.disabled = true;
-  qPanel.innerHTML = '<p class="empty">Filling the template (1 LLM request) and looking up ontology terms...</p>';
-  try {
-    const r = await jsonPost("/api/question", { text });
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    qState = await r.json();
-    renderQuestion();
-  } catch (e) {
-    qPanel.innerHTML = `<div class="notice">Template not filled: ${esc(errText(e))}</div>`;
-  } finally { btn.disabled = false; }
+async function enterSupernodeBlock(n) {
+  const has = await methodAtoms(n);
+  if (!has.length) return n.summaries && Object.values(n.summaries).some(x => (x.steps || []).length)
+    ? `<div class="notice" style="margin:6px 0">⚛ Atomic steps: not made yet (they are made in the background for key methods; or use “Atomic steps” below).</div>` : "";
+  return `<div style="margin:8px 0">${has.map(h => `<button class="atomBtn primary" data-pid="${esc(h.pid)}" data-m="${esc(h.method)}"
+      title="Open this method as its own subgraph: steps as supernodes, atoms as hyperedges over data items (double-click the node in the graph does the same)">
+      ⚛ Enter supernode: ${h.atoms} atomic steps${has.length > 1 ? ` (${esc(h.paper.slice(0, 40))}…)` : ""} · ${h.atoms - h.inferred} described</button>`).join(" ")}</div>`;
 }
-
-function renderQuestion() {
-  const t = qState.template, lib = qState.library || {};
-  const opt = (values, cur) => values.map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
-  const link = g => `<a href="${esc(g.url)}" target="_blank" title="${esc(g.iri)}">${esc(g.source)}: ${esc(g.label)}</a>`;
-  const rows = Object.entries(SLOT_LABELS).map(([s, label]) => {
-    const slot = t[s] || { term: "", synonyms: [] };
-    const g = slot.ground, parts = slot.parts || [];
-    const linked = g ? link(g) : parts.length ? "parts: " + parts.map(link).join(", ")
-      : slot.term ? '<span style="color:var(--muted)">text only</span>' : "";
-    const mine = (lib[s] || []).map(n => `<a href="#" data-id="${esc(n.id)}">${esc(n.label)}</a>`).join(", ");
-    return `<tr><td style="width:24%"><b>${label}</b></td>
-      <td><input type="text" data-slot="${s}" value="${esc(slot.term)}" placeholder="(none)">
-        <input type="text" data-syn="${s}" value="${esc((slot.synonyms || []).join("; "))}" placeholder="other names, separated by ;" style="margin-top:2px">
-        <div class="names">${linked}${slot.names?.length ? ` · searched as: ${esc(slot.names.join(" | "))}` : ""}</div>
-        ${mine ? `<div class="names">in your library: ${mine}</div>` : ""}</td></tr>`;
-  }).join("");
-  const conds = (t.conditions || []).map(c => `${esc(c.quantity)} ${esc(c.comparator)} ${esc((c.forms || []).join(" = "))}${c.unit_iri ? "" : " (unit not recognised)"}`).join("; ");
-  const checks = (qState.checks || []).map(c => `<li><b>${esc(c.severity)}</b> ${esc(c.focus)}: ${esc(c.message)}</li>`).join("");
-  qPanel.innerHTML = `
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:4px">
-      <b>Question template</b>
-      <select id="qType" title="Question type">${opt(Q_TYPES, t.question_type)}</select>
-      <select id="qDomain" title="Domain: decides which ontologies are asked first">${opt(Q_DOMAINS, t.domain)}</select>
-      <label title="Search and Key papers also use the template's boolean queries and names"><input type="checkbox" id="qUse" checked> use for Search / Key papers</label>
-    </div>
-    <table>${rows}
-      <tr><td><b>Relation</b></td><td>factor <select id="qPred">${opt(["affects", "correlates", "improves", "predicts", "compares", "none"], t.relation?.predicate)}</select>
-        property, polarity <select id="qPol">${opt(["positive", "negative", "non-linear", "no effect", "unknown"], t.relation?.polarity)}</select></td></tr>
-      ${conds ? `<tr><td><b>Conditions</b></td><td>${conds}</td></tr>` : ""}
-    </table>
-    ${checks ? `<details><summary>Checks (SHACL): ${qState.checks.length}</summary><ul>${checks}</ul></details>` : ""}
-    ${qAsks(t)}
-    <div id="qBackground" class="names"></div>
-    <details><summary>Queries from the template</summary><ul>${(qState.queries?.boolean || []).map(b => `<li><code>${esc(b)}</code></li>`).join("")}</ul></details>
-    <div style="margin-top:4px"><button id="qUpdate" title="Look up the corrected terms again">Update links</button>
-      <a href="/api/question/${qState.id}/ttl" title="This question as a small knowledge graph (Turtle: I-ADOPT, RO, SKOS, QUDT)">⬇ RDF</a>
-      <a href="#" id="qClose" style="margin-left:8px">close</a></div>`;
-  bindNodeLinks(qPanel);
-  qPanel.querySelectorAll("a[data-meaning]").forEach(a => a.onclick = ev => {  // pick a precise meaning
-    ev.preventDefault();
-    qPanel.querySelector(`input[data-slot="${a.dataset.slot}"]`).value = a.dataset.meaning;
-    updateQuestion();
-  });
-  showBackground();
-  document.getElementById("qUpdate").onclick = updateQuestion;
-  document.getElementById("qClose").onclick = ev => { ev.preventDefault(); qState = null; qPanel.innerHTML = ""; };
+async function enterSupernode(n) {
+  const has = await methodAtoms(n);
+  if (has.length) openAtoms(has[0].pid, has[0].method);
+  else showDetail(n.id);
 }
-
-// Concepts the template could not settle: vague (several meanings) or in no ontology - the user picks one
-function qAsks(t) {
-  const asks = Object.entries(SLOT_LABELS).filter(([s]) => t[s]?.ask).map(([s, label]) => {
-    const a = t[s].ask;
-    const why = a.reason === "vague" ? `"${esc(t[s].term)}" can mean different things here. Which one?`
-      : `"${esc(t[s].term)}" is in no ontology. A more standard term?`;
-    return `<li><b>${label}</b>: ${why} ${a.meanings.map(m =>
-      `<a href="#" data-slot="${s}" data-meaning="${esc(m)}">${esc(m)}</a>`).join(" · ")}</li>`;
-  }).join("");
-  const anchors = Object.entries(SLOT_LABELS).filter(([s]) => t[s]?.anchor).map(([s]) =>
-    `${esc(t[s].term)} → a kind of <a href="${esc(t[s].anchor.url)}" target="_blank">${esc(t[s].anchor.source)}: ${esc(t[s].anchor.label)}</a>`).join("; ");
-  return (asks ? `<div class="notice" style="margin:4px 0"><ul style="margin:0;padding-left:16px">${asks}</ul></div>` : "")
-    + (anchors ? `<div class="names">Anchored through broader terms: ${anchors}</div>` : "")
-    + (t.clarify_error ? `<div class="names">Concepts not clarified (${esc(t.clarify_error)}); press Update links to try again</div>` : "");
-}
-
-// The project's background classes: the ontology classes of all its questions, and how many entities each has
-async function showBackground() {
-  try {
-    const b = await (await fetch("/api/background")).json();
-    const el = document.getElementById("qBackground");
-    if (!el || !b.classes.length) return;
-    el.innerHTML = `Background classes of this project (from all its questions, version ${esc(b.version)}): ` +
-      b.classes.map(c => `<a href="${esc(c.url || c.iri)}" target="_blank" title="${esc(c.source)}, ${esc(c.core)}">${esc(c.label)}</a> (${c.entities})`).join(", ");
-  } catch {}
-}
-
-async function updateQuestion() {
-  const t = qState.template;
-  qPanel.querySelectorAll("input[data-slot]").forEach(inp => {
-    const s = inp.dataset.slot;
-    t[s] = t[s] || { term: "", synonyms: [] };
-    t[s].term = inp.value.trim();
-    t[s].synonyms = qPanel.querySelector(`input[data-syn="${s}"]`).value.split(";").map(x => x.trim()).filter(Boolean);
-  });
-  t.question_type = document.getElementById("qType").value;
-  t.domain = document.getElementById("qDomain").value;
-  t.relation = { predicate: document.getElementById("qPred").value, polarity: document.getElementById("qPol").value };
-  const btn = document.getElementById("qUpdate");
-  btn.disabled = true; btn.textContent = "Looking up...";
-  try {
-    const r = await jsonPost(`/api/question/${qState.id}`, { template: t });
-    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-    qState = await r.json();
-    renderQuestion();
-  } catch (e) { btn.disabled = false; btn.textContent = "Update links"; alert("Not updated: " + errText(e)); }
-}
-document.getElementById("qBtn").onclick = structureQuestion;
-document.getElementById("keyBtn").onclick = keyPapers;
-taskInput.addEventListener("keydown", e => { if (e.key === "Enter") searchPapers(); });
 
 // ---------- Find passages ----------
 const results = document.getElementById("results"), findInput = document.getElementById("findInput");
@@ -2085,7 +2283,102 @@ async function loadPdf(hash, title) {
     pdfBody.appendChild(d);
     pageObserver.observe(d);
   });
+  drawRoles();
 }
+
+// ---------- Approach roles on the PDF (segments.py: which paragraph serves which approach, in which role) ----------
+const AP_COLORS = ["#4e79a7", "#f28e2b", "#e15759", "#59a14f", "#b07aa1", "#edc948", "#76b7b2", "#ff9da7", "#9c755f",
+                   "#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#17becf", "#bcbd22", "#8c564b", "#e377c2", "#7f7f7f"];
+const apColor = i => AP_COLORS[i % AP_COLORS.length];
+let rolesOn = true;
+try { rolesOn = localStorage.getItem("pdfRoles") !== "off"; } catch {}
+const rolesState = { hash: null, data: null, hidden: new Set() };
+const ROLE_HOW = { rhetoric: "from the section type", llm: "section labelled by the model", unneeded: "not needed for the approaches",
+                   paragraph: "judged from this paragraph by the model" };
+const roleText = roles => roles.map(x => x === "all" ? "all roles" : x).join(", ");
+
+async function drawRoles() {
+  const legend = document.getElementById("pdfLegend");
+  document.getElementById("pdfRoles").classList.toggle("on", rolesOn);
+  pdfBody.querySelectorAll(".seg").forEach(e => e.remove());
+  if (!rolesOn || !pdf.hash) { legend.hidden = true; return; }
+  if (rolesState.hash !== pdf.hash) {
+    const hash = pdf.hash;
+    rolesState.hash = hash; rolesState.data = null; rolesState.hidden.clear();
+    let data;
+    try { data = await (await fetch(`/api/pdf/${hash}/roles`)).json(); }
+    catch { data = { boxes: [], approaches: [], reason: "could not be loaded" }; }
+    if (pdf.hash !== hash) return;   // another PDF was opened meanwhile
+    rolesState.data = data;
+    pdfBody.querySelectorAll(".seg").forEach(e => e.remove());
+  }
+  const d = rolesState.data;
+  if (!d) return;
+  legend.hidden = false;
+  if (!d.boxes.length) {
+    legend.innerHTML = `<span style="color:var(--muted)">🧭 Approach roles: ${esc(d.reason || "no labelled paragraphs in this paper")}</span>`;
+    return;
+  }
+  const color = Object.fromEntries(d.approaches.map(a => [a.name, apColor(a.i)]));
+  const num = Object.fromEntries(d.approaches.map(a => [a.name, "A" + (a.i + 1)]));
+  const paperRole = d.paper_approaches || {};
+  legend.innerHTML = `<b>🧭 Approaches in this paper:</b>` + d.approaches.map(a => `<label title="${esc(a.name)}${a.stage ? "\nStage: " + esc(a.stage) : ""}${
+      paperRole[a.name] ? "\nThis paper's role for it: " + esc(roleText(paperRole[a.name])) : ""}">
+      <input type="checkbox" data-a="${esc(a.name)}" ${rolesState.hidden.has(a.name) ? "" : "checked"}>
+      <span class="sw" style="background:${color[a.name]}"></span>${num[a.name]} ${esc(a.name)}${
+      paperRole[a.name] ? ` <i style="color:var(--muted)">(${esc(roleText(paperRole[a.name]))})</i>` : ""}</label>`).join("")
+    + `<label title="Paragraphs with a role (e.g. problem, method) but no approach"><input type="checkbox" data-a="" ${rolesState.hidden.has("") ? "" : "checked"}>
+       <span class="sw" style="background:#999"></span>role only</label>
+       <span style="color:var(--muted)">· dashed = sentences an approach was taken from · faded = not needed · click a box for details</span>`;
+  legend.querySelectorAll("input[data-a]").forEach(cb => cb.onchange = () => {
+    cb.checked ? rolesState.hidden.delete(cb.dataset.a) : rolesState.hidden.add(cb.dataset.a);
+    drawRoles();
+  });
+  for (const b of d.boxes) {
+    const shown = b.approaches.filter(a => !rolesState.hidden.has(a));
+    if (b.approaches.length ? !shown.length : rolesState.hidden.has("")) continue;
+    const pageDiv = pdfBody.children[b.page];
+    if (!pageDiv || !pdf.pages[b.page]) continue;
+    const [w, h] = pdf.pages[b.page], r = b.bbox;
+    const e = document.createElement("div");
+    e.className = "seg" + (b.unneeded ? " unneeded" : "") + (b.evidence.length ? " ev" : "");
+    e.dataset.para = b.para;
+    e.style.setProperty("--c", shown.length ? color[shown[0]] : "#999");
+    if (shown.length > 1)   // several approaches: one band of colour each
+      e.style.background = `linear-gradient(90deg, ${shown.map((a, k) => `color-mix(in srgb, ${color[a]} 18%, transparent) ${
+        k / shown.length * 100}% ${(k + 1) / shown.length * 100}%`).join(", ")})`;
+    Object.assign(e.style, { left: r[0] / w * 100 + "%", top: r[1] / h * 100 + "%",
+                             width: (r[2] - r[0]) / w * 100 + "%", height: (r[3] - r[1]) / h * 100 + "%" });
+    if (b.first) e.innerHTML = `<span class="tag">${esc([shown.map(a => num[a]).join("+"), roleText(b.roles)].filter(Boolean).join(" · "))}</span>`;
+    e.title = `${b.section ? "§ " + b.section + "\n" : ""}${shown.join("\n") || "(no approach)"}${
+      b.roles.length ? "\nRole: " + roleText(b.roles) : ""}${b.unneeded ? "\n(not needed for the approaches)" : ""}`;
+    e.onclick = () => showRoleBox(b, color, num);
+    pageDiv.appendChild(e);
+  }
+}
+
+function showRoleBox(b, color, num) {
+  pdfBody.querySelectorAll(".seg").forEach(x => x.classList.toggle("sel", +x.dataset.para === b.para));
+  const kind = { defines: "describes the approach", serves: "how this paper serves it", paragraph: "shows this paragraph's label" };
+  // one entry per sentence: a sentence that both describes an approach and shows how the paper serves it is listed once
+  const merged = [];
+  for (const e of b.evidence) {
+    const m = merged.find(x => x.text === e.text);
+    if (!m) merged.push({ text: e.text, uses: [`${kind[e.kind] || e.kind}${e.approach ? ": " + e.approach : ""}`] });
+    else { const u = `${kind[e.kind] || e.kind}${e.approach ? ": " + e.approach : ""}`; if (!m.uses.includes(u)) m.uses.push(u); }
+  }
+  document.getElementById("pdfQuote").innerHTML = `<b>${esc(b.section ? "§ " + b.section : "Paragraph")}</b>
+    · role: ${esc(roleText(b.roles) || "—")}${b.how ? ` <span style="color:var(--muted)">(${esc(ROLE_HOW[b.how] || b.how)})</span>` : ""}
+    ${b.approaches.map(a => `<div><span class="sw" style="background:${color[a] || "#999"}"></span> ${esc(num[a] || "")} ${esc(a)}</div>`).join("")
+      || `<div style="color:var(--muted)">no approach: the paragraph only has a role in the paper</div>`}
+    ${merged.map(e => `<div style="margin-top:4px">“${esc(e.text)}” <span style="color:var(--muted)">— ${esc(e.uses.join("; "))}</span></div>`).join("")}`;
+}
+
+document.getElementById("pdfRoles").onclick = () => {
+  rolesOn = !rolesOn;
+  try { localStorage.setItem("pdfRoles", rolesOn ? "on" : "off"); } catch {}
+  drawRoles();
+};
 
 async function showMention(i) {
   const m = pdf.mentions[i];
@@ -2149,10 +2442,14 @@ document.getElementById("pdfClose").onclick = () => {
 };
 
 // ---------- Start ----------
+let graphSeq = 0;   // only the latest graph request is drawn (a project switch can overlap an earlier load)
 async function refresh() {
+  const seq = ++graphSeq;
   try {
     const r = await fetch("/api/graph");
-    graphData = r.ok ? await r.json() : { nodes: [], edges: [] };
+    const g = r.ok ? await r.json() : { nodes: [], edges: [] };
+    if (seq !== graphSeq) return;
+    graphData = g;
     setOffline(false);
   } catch { setOffline(true); return; }
   buildFilters(); draw();

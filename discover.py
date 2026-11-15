@@ -907,3 +907,74 @@ def list_manual() -> list:
     for key in done:
         remove_manual(key)
     return [r for r in rows if r["key"] not in done]
+
+
+RECOMMEND = 30   # papers recommended besides the manual list
+MIN_METHOD_SCORE = 12   # a work the step cites with a method / data citation, or whose title the gap talks about
+METHOD_CITO = ("usesMethodIn", "usesDataFrom", "extends", "usesConclusionsFrom")
+
+
+def recommended(graph=None, limit=RECOMMEND) -> list:
+    """Papers to download next, best first: [{"key", "node", "title", "doi", "year", "url", "score", "reasons",
+    "manual"}]. Sources: the manual-download list (always), and works a key method's step cites while that step
+    has an inferred atom (atoms.py: the detail is missing from the library), ranked by how closely they concern the
+    missing detail. Papers in the project are left out."""
+    import json as _json
+    graph = graph or kb.get_graph()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    recs = {}
+
+    def rec(title, reason, score, doi="", year="", url=""):
+        node = kb.node_id("paper", title)
+        n = nodes.get(node)
+        if n and n.get("in_kb"):
+            return
+        r = recs.setdefault(node, {"key": (doi or title).lower(), "node": node, "title": title, "doi": doi,
+                                   "year": str(year or ""), "url": url, "score": 0, "reasons": [], "manual": False})
+        r["score"] += score
+        if reason not in r["reasons"]:
+            r["reasons"].append(reason)
+        r["doi"] = r["doi"] or doi
+        r["year"] = r["year"] or str(year or "")
+
+    for m in list_manual():
+        rec(m["title"], f"on the download list: {m['reason']}", 1000, m["doi"], m["year"], m["url"])
+        recs[kb.node_id("paper", m["title"])]["manual"] = True
+        recs[kb.node_id("paper", m["title"])]["key"] = m["key"]
+    with kb._connect() as conn:
+        has_atoms = conn.execute("SELECT 1 FROM sqlite_master WHERE name='method_atoms'").fetchone()
+        rows = conn.execute("SELECT json FROM method_atoms").fetchall() if has_atoms else []
+    # methodology only: a work is recommended when a key method's step needs it and that step has an inferred atom
+    # (its detail is missing). Score: how much of the work's title the missing details and the step talk about
+    # (a master-equation solver for "solve the master equation"), more when the step's sentence uses its method
+    # or data (CiTO); a generic reference the step merely cites scores little and is left out
+    import steptrace
+    for (j,) in rows:
+        d = _json.loads(j)
+        gap_text, gap_need = {}, {}
+        for st in d["steps"]:
+            inferred = [a for a in st["atoms"] if a["basis"] == "inferred"]
+            if inferred:
+                gap_need[st["n"]] = next((a["missing"] for a in inferred if a["missing"]), "")
+                gap_text[st["n"]] = steptrace._words(" ".join([st["text"]] + [a["action"] + " " + a["missing"]
+                                                                          for a in inferred]))
+        for w in d.get("missing") or []:
+            if w.get("step") not in gap_text or not w.get("title"):
+                continue
+            title = steptrace._words(w["title"])
+            overlap = len(title & gap_text[w["step"]]) / max(1, len(title))
+            typed = bool(set(w.get("cito") or []) & set(METHOD_CITO))
+            score = 40 * overlap + (10 if typed else 0)
+            if score < MIN_METHOD_SCORE:
+                continue
+            need = gap_need.get(w["step"]) or ""
+            rec(w["title"], f"details of step {w['step']} of {d['method']}" + (" (the step uses its method)" if typed else "")
+                + (f"; missing: {need[:160]}" if need else ""),
+                score, w.get("doi") or "", w.get("year") or "")
+    for n in graph["nodes"]:   # tie-break among methodology papers: how many papers here cite it
+        r = recs.get(n["id"])
+        if r and not r["manual"] and n["type"] == "paper" and (n.get("kb_citers") or 0) >= 2:
+            r["score"] += n["kb_citers"]
+            r["reasons"].append(f"cited by {n['kb_citers']} papers of this project")
+    out = sorted(recs.values(), key=lambda r: -r["score"])
+    return [r for r in out if r["manual"]] + [r for r in out if not r["manual"]][:limit]

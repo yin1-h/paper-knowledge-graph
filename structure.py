@@ -25,6 +25,9 @@ from collections import Counter
 import pymupdf
 
 VERSION = 2  # stored structures of an older VERSION are parsed again (2: GROBID when available)
+# Scanned PDFs (an OCR text layer over page images) parsed before OCR_FIX lost most of their text to "figure text";
+# only they are parsed again (pipeline.backfill_structure), so the paragraph numbers of the other papers stay
+OCR_FIX = 1
 
 # DEO class (or DoCO class for non-rhetorical parts) by words in the section title, first match wins
 ROLES = [
@@ -145,7 +148,9 @@ def _figure_regions(doc, cell=8):
         w, h = page.rect.width, page.rect.height
         grid = np.zeros((int(h // cell) + 2, int(w // cell) + 2), bool)
         for kind, (x0, y0, x1, y1) in page.get_bboxlog():
-            if kind == "fill-text" or (x1 - x0 > 0.9 * w and y1 - y0 > 0.9 * h):  # text, page background
+            # text of any kind (fill-, stroke-, clip-text, and ignore-text: the invisible OCR layer of a scanned page,
+            # which would make the whole text area one "figure"), and the page background (a scan is one page image)
+            if kind.endswith("-text") or (x1 - x0 > 0.9 * w and y1 - y0 > 0.9 * h):
                 continue
             if (x1 - x0 < 3 and y1 - y0 > 0.25 * h) or (y1 - y0 < 3 and x1 - x0 > 0.25 * w):
                 continue  # column rules and separators would join everything on the page into one "figure"
@@ -391,6 +396,12 @@ def _number(paragraphs):
         para.pop("size", None)
 
 
+def has_ocr_layer(path) -> bool:
+    """A scanned PDF: invisible OCR text over page images."""
+    with pymupdf.open(path) as doc:
+        return any(k == "ignore-text" for page in doc for k, _ in page.get_bboxlog())
+
+
 def parse_rules(path) -> dict:
     """The structure of a PDF by the PyMuPDF rules (see the module text)."""
     with pymupdf.open(path) as doc:
@@ -532,7 +543,7 @@ def parse_rules(path) -> dict:
     _number(paragraphs)
     for s in sections:
         s.setdefault("parent", None)
-    return {"version": VERSION, "parser": "rules", "sections": sections, "paragraphs": paragraphs,
+    return {"version": VERSION, "ocr_fix": OCR_FIX, "parser": "rules", "sections": sections, "paragraphs": paragraphs,
             "figures": list(figures.values())}
 
 

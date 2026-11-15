@@ -128,11 +128,15 @@ def import_new(project_name: str, project_dir, wanted=()) -> list:
     if not pdfs:
         return []
     project_dir = Path(project_dir)
-    have = {_hash(p) for p in project_dir.rglob("*.pdf") if ".paperkg" not in p.parts}
+    present = [p for p in project_dir.rglob("*.pdf") if ".paperkg" not in p.parts]
+    have = {_hash(p) for p in present}
+    # Zotero names its files "<authors> - <year> - <title>": a file of that name in the folder is the same paper
+    # even when the PDF differs (another download of it), so it is not copied twice
+    names = {_key(re.sub(r" \(\d+\)$", "", p.stem)) for p in present}
     target = project_dir / FOLDER
     out = []
     for p in pdfs:
-        if _hash(p) in have:
+        if _hash(p) in have or _key(p.stem) in names:
             continue
         target.mkdir(exist_ok=True)
         dst = target / p.name
@@ -142,5 +146,6 @@ def import_new(project_name: str, project_dir, wanted=()) -> list:
             i += 1
         shutil.copy2(p, dst)
         have.add(_hash(dst))
+        names.add(_key(p.stem))
         out.append(dst)
     return out

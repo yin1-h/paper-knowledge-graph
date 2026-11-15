@@ -24,6 +24,7 @@ import kb
 import llm_local
 import metadata
 import search
+import paragraphs
 import segments
 import structure
 from locate import locate_mentions, mention_type
@@ -427,13 +428,16 @@ def _process_now(h, api, struct=None):
     try:
         path = kb.pdf_path(h)
         text = None
+        # paragraph labels (paragraphs.py) come with the extraction: the text marks every paragraph [¶n]
+        approaches = segments.approaches() if paragraphs.enabled() else None
         if extractor.input_mode() == "text":   # Claude / OpenAI: the paper's text costs less than the PDF
             if struct is None:
                 kb.set_file(h, note="Reading the structure of the paper (sections, paragraphs, figures)...")
                 struct = _parse(path)
-            text = paper_text(struct, **_needs(api), seg=segments.pending(h)) if struct else None
+            text = paper_text(struct, **_needs(api), seg=segments.pending(h),
+                              numbered=approaches is not None) if struct else None
         llm = extractor.extract_paper(path.read_bytes(), **_needs(api), on_status=lambda text: kb.set_file(h, note=text),
-                                      label=path.name, text=text)
+                                      label=path.name, text=text, approaches=approaches if text else None)
         ingest(h, combine(api, llm), struct=struct)
         _canon_pending = True
     except Exception as e:
@@ -486,9 +490,15 @@ def auto_process_loop():
                 if todo:
                     print(f"Processing {len(todo)} waiting paper(s) automatically")
                     update("now", todo)
+                elif _community_lock.acquire(blocking=False):
+                    try:
+                        atomize_methods()
+                    finally:
+                        _community_lock.release()
         except Exception:
             traceback.print_exc()
-        time.sleep(AUTO_CHECK_S)
+        _new_work.wait(AUTO_CHECK_S)   # sooner when the atomization stopped for new papers
+        _new_work.clear()
 
 
 def _fail(h, e):
@@ -578,6 +588,8 @@ def combine(api: dict, llm: dict) -> dict:
               "key_findings", "limitations", "relations", "entity_mentions"):
         meta[k] = llm[k]
     meta["roles"] = llm.get("roles", [])
+    if llm.get("paragraphs"):
+        meta["paragraphs"] = llm["paragraphs"]   # paragraph labels, stored apart by ingest (paragraphs.py)
 
     refs = [dict(r) for r in api["references"]] or \
         [{**r, "citation_count": None} for r in llm.get("references", [])]
@@ -608,6 +620,7 @@ def combine(api: dict, llm: dict) -> dict:
 def ingest(h, meta: dict, struct=None):
     """meta: metadata and LLM content already combined and canonicalized; struct: the paper's structure when it
     was already read for the extraction (text input)."""
+    labels = meta.pop("paragraphs", None)
     meta = kb.with_defaults(meta)
     with _sort_lock:  # before the PDF is opened for indexing (Windows cannot move an open file)
         _sort_by_role(h, meta["roles"])
@@ -622,7 +635,10 @@ def ingest(h, meta: dict, struct=None):
     pid = kb.add_paper(meta, f["file_name"], h, mentions)
     if struct:
         kb.set_structure(pid, struct)
+        if labels:
+            paragraphs.save(pid, labels, struct)   # which approach / role each paragraph serves
     segments.adopt(h, pid)   # literature-layer labels made before the extraction (text input)
+    atomize_paper(h, pid)   # its methods' steps -> one-line operations with their sentences (atoms.py)
     search.index_paper(pid, h, f["path"])  # bottom layer: paragraphs + full-text index
     graphrag.index_paper(pid, on_status=lambda text: kb.set_file(h, note=text))  # chunk vectors + graph<->chunk pointers
     kb.set_file(h, status="done", note="")
@@ -677,6 +693,7 @@ def finish_when_idle():
                 traceback.print_exc()
         label_segments()
         classify_background()
+        atomize_methods()
     except graphrag.Stopped:
         pass
     except Exception:
@@ -726,14 +743,15 @@ def _parse(path):
 MIN_TEXT = 3000   # characters; less (a scanned PDF, a poster) and the PDF itself is sent
 
 
-def paper_text(struct, need_refs=False, need_title=False, seg=None) -> str | None:
+def paper_text(struct, need_refs=False, need_title=False, seg=None, numbered=False) -> str | None:
     """The text the extraction model reads instead of the PDF (extractor.input_mode() "text"): the paragraphs and
     figure / table captions in reading order, with [Page n] where a PDF page begins and ## section headings.
     Left out: the sections the literature layer skips by rule (references, acknowledgements, author information,
     front matter ...), except the references when the databases have no reference list (need_refs) and the front
     matter when they do not know the paper (need_title); and, when the paper was labelled before (seg, from
     segments.label_files), the sections no approach needs (proofs, instrument lists ...). None when too little
-    text is left (e.g. a scanned PDF); the PDF is sent then."""
+    text is left (e.g. a scanned PDF); the PDF is sent then. numbered: every paragraph starts with [¶n], its
+    number in the structure, so the model can label paragraphs (paragraphs.py)."""
     keep_roles = {"doco:Bibliography"} if need_refs else set()
     if need_title:
         keep_roles.add("doco:FrontMatter")
@@ -762,7 +780,7 @@ def paper_text(struct, need_refs=False, need_title=False, seg=None) -> str | Non
             s = struct["sections"][section] if section is not None and section < len(struct["sections"]) else None
             if s and (s.get("title") or "").strip():
                 out.append(f"## {(s.get('number', '') + ' ' + s['title']).strip()}")
-        out.append(p["text"].strip())
+        out.append((f"[¶{p['n']}] " if numbered else "") + p["text"].strip())
     text = "\n".join(out).strip()
     body = sum(len(p["text"]) for p in struct["paragraphs"] if p["kind"] == "paragraph" and p["section"] not in skip)
     return text if body >= MIN_TEXT else None
@@ -787,14 +805,16 @@ def backfill_structure():
         if graphrag.STOP.is_set():
             return
         old = done.get(p["id"]) or {}
-        if old.get("version") == structure.VERSION and not (
-                old.get("parser") == "rules" and not old.get("grobid_error") and grobid.available()):
-            continue   # current; parsed by the rules only because GROBID was not running: parsed again now
         paper = kb.get_paper(p["id"])
-        meta = paper["metadata"]
         f = kb.get_file(paper["file_hash"])
         if not f or not os.path.exists(f["path"]):
             continue
+        # a scanned PDF read by the rules before the OCR fix (its text was taken for figure text): parsed again
+        ocr_old = old.get("parser") == "rules" and old.get("ocr_fix", 0) < structure.OCR_FIX and             structure.has_ocr_layer(f["path"])
+        if old.get("version") == structure.VERSION and not ocr_old and not (
+                old.get("parser") == "rules" and not old.get("grobid_error") and grobid.available()):
+            continue   # current; parsed by the rules only because GROBID was not running: parsed again now
+        meta = paper["metadata"]
         index_status["text"] = f"Reading the structure of: {meta.get('title', '')[:60]}"
         if meta.get("doi") and "work_type" not in meta:
             found = metadata.work_type(meta["doi"])
@@ -817,6 +837,67 @@ def backfill_structure():
         citations.add_positions(meta.get("references") or [], struct)
         kb.update_reference_citations(p["id"], meta)
         kb.set_structure(p["id"], struct)
+        if old.get("paragraphs"):   # the approach evidence points at paragraph / sentence numbers: find them again
+            segments.renumber_evidence(p["id"], struct)
+
+
+def atomize_paper(h, pid):
+    """The atomic layer of a newly extracted paper's key methods (one LLM request). A used-up quota does not stop
+    the paper: its atoms wait and atomize_methods does them when the quota is back."""
+    import atoms
+    try:
+        n = atoms.atomize_paper(pid, on_status=lambda text: kb.set_file(h, note=text))
+        if n:
+            print(f"Atomized {n} method(s)")
+    except Exception as e:
+        if isinstance(e, extractor.QuotaUsedUp) or QUOTA_TEXT.search(str(e)):
+            _quota_pause["until"] = time.time() + QUOTA_RETRY_S
+            print("LLM quota used up; the atomic steps of this paper wait")
+        else:
+            traceback.print_exc()
+
+
+_new_work = threading.Event()   # atomization stopped for new papers: auto_process_loop looks again at once
+
+
+def _new_papers_waiting() -> bool:
+    """Checked between two papers of the atomization: new papers come first. True (and the auto loop is woken) when
+    papers wait in the project folder or the project's new Zotero PDFs were just copied in (zotero_import.py)."""
+    found = bool(waiting_papers())
+    if not found:
+        try:
+            import discover
+            import projects
+            import zotero_import
+            found = bool(zotero_import.import_new(projects.current.get("name"), kb.PAPERS_DIR,
+                                                  wanted=discover.list_manual()))
+        except Exception as e:
+            print(f"Zotero check skipped ({type(e).__name__}: {str(e)[:120]})")
+    if found:
+        _new_work.set()
+    return found
+
+
+def atomize_methods():
+    """Papers processed before (or whose atomization waited for the quota): atomize their key methods, one request
+    per paper, until the quota is used up (then the rest waits, like the extraction)."""
+    import atoms
+    if time.time() < _quota_pause["until"] or not atoms.waiting():
+        return
+    try:
+        n = atoms.atomize_all(on_status=lambda text: index_status.update(text=text),
+                              stop=lambda: graphrag.STOP.is_set() or bool(kb.list_files("preparing", "processing"))
+                              or _new_papers_waiting())
+        if n["papers"]:
+            print("Atomic steps:", n)
+    except Exception as e:
+        if isinstance(e, extractor.QuotaUsedUp) or QUOTA_TEXT.search(str(e)):
+            _quota_pause["until"] = time.time() + QUOTA_RETRY_S
+            print("LLM quota used up; the remaining atomic steps wait")
+        else:
+            traceback.print_exc()
+    finally:
+        index_status["text"] = ""
 
 
 def label_segments():
@@ -942,6 +1023,7 @@ def ensure_index():
             traceback.print_exc()
         label_segments()
         classify_background()
+        atomize_methods()
         try:
             graphrag.ensure_all(on_status=lambda text: index_status.update(text=text))
         except graphrag.Stopped:
@@ -958,5 +1040,5 @@ def reprocess(pid: str):
     paper = kb.get_paper(pid)
     if paper is None:
         raise ValueError("Paper not found")
-    kb.delete_paper(pid, status="pending")
+    kb.delete_paper(pid, status="pending")   # also its atomic steps
     update("now", [paper["file_hash"]])
