@@ -507,6 +507,16 @@ After the template is filled and linked (see above), `question.py` clarifies wha
 Known limits: the parts of a compound term are not checked for their meaning (e.g. "degradation" can be linked to
 a biological "catabolic process"); the LLM's judgement of vague terms varies between runs.
 
+## Daily automatic download
+
+The box at the top of the **📥 To download** tab switches it on or off (`autodownload.py`, settings in
+`autodownload.json`). Once a day (from the set hour, while the program runs) it downloads up to *n* papers of that
+list for the current project, best first, but only while at most *m* papers wait for processing and the LLM quota is
+not used up, and queues them for processing. Open-access PDFs only (the paper's links, Unpaywall, Semantic Scholar,
+arXiv, ACL Anthology, OpenAlex, CORE), kept only when the title is on its first pages; a paper without a free PDF
+goes on the download list and into the project's Zotero collection. A paper is tried once. No site's login or robot
+protection is bypassed. History per project in `<project>/.paperkg/autodownload.json` (shown in the box).
+
 ## Checks (verification without an LLM)
 
 The **✔ Checks** tab shows deterministic checks of the current project. They run after every processing run

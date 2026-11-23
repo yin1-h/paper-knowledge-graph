@@ -26,3 +26,6 @@ paperkg_server.log*
 
 # outputs of the examples (they quote passages of the papers)
 examples/out/
+
+# settings of the daily automatic download (per computer)
+autodownload.json

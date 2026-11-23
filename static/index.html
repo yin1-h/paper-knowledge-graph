@@ -2187,6 +2187,46 @@ async function renderChecks() {
   };
 }
 
+
+// ---------- Daily automatic download (autodownload.py) ----------
+async function renderAutoDownload(box) {
+  if (!box) return;
+  let d;
+  try { d = await (await fetch("/api/autodownload")).json(); } catch { return; }
+  const s = d.settings, last = d.history || [];
+  const num = (id, v, min, max, title) => `<input id="${id}" type="number" min="${min}" max="${max}" value="${v}" title="${title}" style="width:46px">`;
+  const run = r => `<details style="margin:2px 0"><summary>${esc(r.date.replace("T", " "))} · ${r.kind === "daily" ? "daily" : "run by hand"} ·
+      ${r.skipped ? esc(r.skipped) : `${r.items.filter(i => i.ok).length} downloaded, ${r.items.filter(i => !i.ok).length} without a free PDF`}</summary>
+      ${r.items.map(i => `<div style="margin:2px 0 2px 12px">${i.ok ? "✅" : "❌"} ${esc(i.title)}
+        <div class="why">${esc(i.why)}${i.ok ? "" : `<br>${esc(i.reason)} → on the download list`}</div></div>`).join("")}</details>`;
+  box.innerHTML = `<div class="kv" style="border:1px solid var(--line, #ddd);border-radius:6px;padding:6px 8px;margin-bottom:8px">
+    <div class="k" style="font-size:13px">🤖 Daily automatic download
+      <label style="font-weight:400;margin-left:6px"><input type="checkbox" id="adOn" ${s.enabled ? "checked" : ""}> on</label></div>
+    <div style="font-size:12px">Every day from ${num("adHour", s.hour, 0, 23, "hour of the day")}:00, up to
+      ${num("adPer", s.per_day, 0, 50, "papers per day")} papers of this list (best first), only while at most
+      ${num("adMax", s.max_waiting, 0, 200, "longest processing queue")} papers wait for processing. Open-access PDFs only;
+      a paper without a free PDF goes on the download list. Downloaded papers are processed automatically.
+      <button id="adRun" ${d.status.running ? "disabled" : ""}>${d.status.running ? "Running…" : "Run now"}</button>
+      <span id="adStatus" style="color:var(--muted)">${esc(d.status.text || "")}</span></div>
+    <div style="font-size:12px;margin-top:3px">${last.length ? last.map(run).join("") : '<span style="color:var(--muted)">No automatic download yet in this project.</span>'}</div></div>`;
+  const save = async () => {
+    await jsonPost("/api/autodownload", { enabled: box.querySelector("#adOn").checked, hour: +box.querySelector("#adHour").value,
+      per_day: +box.querySelector("#adPer").value, max_waiting: +box.querySelector("#adMax").value });
+  };
+  ["#adOn", "#adHour", "#adPer", "#adMax"].forEach(id => box.querySelector(id).onchange = save);
+  box.querySelector("#adRun").onclick = async () => {
+    await save();
+    await fetch("/api/autodownload/run", { method: "POST" });
+    const poll = async () => {
+      const x = await (await fetch("/api/autodownload")).json();
+      const st = box.querySelector("#adStatus");
+      if (st) st.textContent = x.status.text || "";
+      if (x.status.running) setTimeout(poll, 1500); else { renderAutoDownload(box); refresh(); }
+    };
+    box.querySelector("#adRun").disabled = true;
+    setTimeout(poll, 800);
+  };
+}
 // ---------- Papers to download next (discover.recommended) ----------
 // The download list, works whose details a method's atomic steps miss, and references several papers here cite.
 // They are graph nodes too (marked 📥; filter "Recommended downloads").
@@ -2210,6 +2250,7 @@ async function renderRecommended() {
       <a href="${esc(link(r))}" target="_blank" title="Open the paper's page">↗</a>
       <div class="why">${r.reasons.map(esc).join("<br>")}</div></div>`;
   pane.innerHTML = `<div style="padding:8px 12px">
+    <div id="autoDl"></div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Download these with your university access (or
       save them with the Zotero Connector into the project's collection); they are processed automatically. A paper
       leaves this list once it is in the knowledge base. In the graph they are marked 📥.</div>
@@ -2219,6 +2260,7 @@ async function renderRecommended() {
         (method / data citations weigh most), then how many papers here cite it.</div>
       ${rest.map((r, k) => row(r, manual.length + k)).join("")}</div></div>`;
   pane.querySelectorAll("[data-node]").forEach(a => a.onclick = ev => { ev.preventDefault(); selectNode(a.dataset.node); });
+  renderAutoDownload(pane.querySelector("#autoDl"));
   pane.querySelectorAll("[data-unmark]").forEach(a => a.onclick = async ev => {
     ev.preventDefault();
     await fetch(`/api/manual?key=${encodeURIComponent(a.dataset.unmark)}`, { method: "DELETE" });

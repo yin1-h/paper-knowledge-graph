@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import agent
+import autodownload
 import canon
 import checks
 import discover
@@ -67,6 +68,8 @@ if kb.DB_PATH:
     threading.Thread(target=pipeline.ensure_index, daemon=True).start()  # fill in missing vectors and pointers
 # waiting papers (new PDFs, papers stopped by a used-up daily quota) are processed automatically (AUTO_PROCESS)
 threading.Thread(target=pipeline.auto_process_loop, daemon=True).start()
+# once a day: download the recommended papers' open-access PDFs and process them (autodownload.py; switch in the UI)
+threading.Thread(target=autodownload.loop, daemon=True).start()
 app = FastAPI(title="Paper KG")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 NO_PROJECT_OK = ("/api/projects", "/api/pick-folder", "/api/engines")
@@ -624,6 +627,34 @@ def _zotero_candidates(name, items):
             print(f"Added {n} paper(s) without a free PDF to the Zotero collection {name}")
     except Exception as e:
         print(f"Zotero: candidates not added ({type(e).__name__}: {str(e)[:120]})")
+
+
+# ---------- Daily automatic download (autodownload.py) ----------
+class AutoDownloadSettings(BaseModel):
+    enabled: bool | None = None
+    per_day: int | None = None
+    max_waiting: int | None = None
+    hour: int | None = None
+
+
+@app.get("/api/autodownload")
+def autodownload_state():
+    return {"settings": autodownload.settings(), "status": autodownload.status,
+            "history": autodownload.history()[-10:][::-1] if kb.DB_PATH else []}
+
+
+@app.post("/api/autodownload")
+def autodownload_set(body: AutoDownloadSettings):
+    return autodownload.save_settings({k: v for k, v in body.model_dump().items() if v is not None})
+
+
+@app.post("/api/autodownload/run")
+def autodownload_run():
+    """Run the automatic download now (in the background)."""
+    if autodownload.status["running"]:
+        return {"started": False}
+    threading.Thread(target=autodownload.run_once, args=("manual",), daemon=True).start()
+    return {"started": True}
 
 
 @app.get("/api/manual")
