@@ -530,8 +530,11 @@ knowledge base (after a confirmation). Results are kept in `<project>/.paperkg/c
   parsed from the knowledge-base text; values read from a page image are marked as such.
 - **Generated reactions**: atom, charge and spin balance of the amine + OH reactions of `examples/amine_oh_graph.py`,
   rules R1–R7 on their literature evidence, formulas of papers against `examples/kinetics.py` (SymPy, pint) and
-  controlled-language facts (`examples/cnl_check.py`: the LLM restates a cited sentence in fixed ACE-style
-  patterns, a grammar parses them, every name and number must be in the original sentence).
+  controlled-language facts (`examples/cnl_check.py`: the LLM restates a cited sentence in Attempto Controlled
+  English templates, the APE parser (github.com/Attempto/APE, run locally with SWI-Prolog; domain words in
+  `examples/verify_specs/ace_lexicon.pl`) turns it into a DRS or rejects it, the fact is read from the DRS, and every
+  name and number must be in the original sentence). Install: SWI-Prolog (`winget install SWI-Prolog.SWI-Prolog`),
+  clone APE and run its `make_exe.bat`; set `APE_EXE` if `ape.exe` is not in `D:\RFC project	ools\APE`.
 
 The Turtle export also types species nodes as OntoSpecies:Species and level-of-theory method nodes as
 OntoCompChem:LevelOfTheory (`ontology_map.py`); generated reactions and printed Arrhenius expressions are written

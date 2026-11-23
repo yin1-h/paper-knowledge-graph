@@ -2063,12 +2063,12 @@ async function renderChecks() {
     <div style="font-size:11px;color:var(--muted)">Formulas (paper vs code): ${rx.formulas.filter(f => f.id !== "control").map(f =>
       `${esc(f.id)} ${f.equivalent && f.units_ok ? "✓" : "✗"}`).join(", ")} · Controls that must fail: ${[...rx.controls, ...rx.formulas.filter(f => f.id === "control")].map(c => c.rejected ? "✓ rejected" : "✗ NOT rejected").join(", ")}</div>
     ${(rx.cnl || []).some(r => r.facts.length) ? `<details style="font-size:12px;margin-top:4px"><summary>Controlled-language facts
-      (the LLM restates each cited sentence in fixed patterns, a grammar parses them, every name and number must be in
-      the original sentence)</summary>${rx.cnl.filter(r => r.facts.length || r.checks.length).map(r => `<div style="margin:4px 0 4px 10px">
+      (the LLM restates each cited sentence in Attempto Controlled English, the APE parser turns it into logic (DRS; hover
+      a fact), every name and number must be in the original sentence)</summary>${rx.cnl.filter(r => r.facts.length || r.checks.length).map(r => `<div style="margin:4px 0 4px 10px">
       <b>${esc(r.amine)} ${esc(r.site)}</b> (${esc(r.verdict || "not judged")})<ul style="margin:2px 0;padding-left:16px">
       ${r.facts.map(f => `<li>${f.missing.length ? `<span style="color:#b91c1c">not grounded (${esc(f.missing.join(", "))})</span>` : '<span style="color:#15803d">grounded</span>'}:
-        ${esc(f.sentence)} <span style="color:var(--muted)">(${esc(f.paper.slice(0, 50))}, p. ${f.page})</span></li>`).join("")}
-      ${r.rejected.map(c => `<li style="color:#b45309">rejected by the grammar: ${esc(c)}</li>`).join("")}
+        <span title="DRS from APE: ${esc(f.drs || "")}">${esc(f.sentence)}</span> <span style="color:var(--muted)">(${esc(f.paper.slice(0, 50))}, p. ${f.page})</span></li>`).join("")}
+      ${r.rejected.map(c => `<li style="color:#b45309">rejected: ${esc(c.sentence || c)}${c.why ? ` <span style="color:var(--muted)">(${esc(c.why)})</span>` : ""}</li>`).join("")}
       ${r.checks.map(checkLine).join("")}</ul></div>`).join("")}</details>` : ""}`
     : `<p class="empty">None.</p>`;
   const head = (t, sub) => `<div class="k" style="font-size:13px;margin-top:12px;border-bottom:1px solid var(--line, #ddd)">${t}</div>
