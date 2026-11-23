@@ -397,9 +397,10 @@ Tick files or folders to process only those, or to move them into a new project.
     <input id="nodeQuery" type="search" placeholder="Search nodes (name, any type)..." autocomplete="off">
     <div id="nodeHits" hidden></div>
   </div>
-  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: the download list, works whose details atomic steps miss, much-cited references">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button></div>
+  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: the download list, works whose details atomic steps miss, much-cited references">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button><button id="tabChecks" title="Deterministic checks, no LLM: is every quoted sentence in its PDF, does every relation agree with its quote, which paper results the code reproduces">✔ Checks</button></div>
   <div class="scroll" id="detail"><p class="empty">Click a node in the graph or a paper in the folder tree.</p></div>
   <div class="scroll" id="approachPane" hidden></div>
+  <div class="scroll" id="checksPane" hidden></div>
   <div id="findPane" hidden>
     <div id="findBox">
       <input id="findInput" type="text" placeholder="Ask a question in English">
@@ -1837,9 +1838,12 @@ function showTab(name) {
   document.getElementById("tabFind").classList.toggle("on", name === "find");
   document.getElementById("tabPapers").classList.toggle("on", name === "papers");
   document.getElementById("tabApproaches").classList.toggle("on", name === "approaches");
+  document.getElementById("tabChecks").classList.toggle("on", name === "checks");
   document.getElementById("detail").hidden = name !== "detail";
   document.getElementById("approachPane").hidden = name !== "approaches";
+  document.getElementById("checksPane").hidden = name !== "checks";
   if (name === "approaches") renderApproaches();
+  if (name === "checks") renderChecks();
   document.getElementById("findPane").hidden = name !== "find";
   document.getElementById("papersPane").hidden = name !== "papers";
   if (name === "find") document.getElementById("findInput").focus();
@@ -1850,6 +1854,7 @@ document.getElementById("tabDetail").onclick = () => showTab("detail");
 document.getElementById("tabFind").onclick = () => showTab("find");
 document.getElementById("tabPapers").onclick = () => showTab("papers");
 document.getElementById("tabApproaches").onclick = () => showTab("approaches");
+document.getElementById("tabChecks").onclick = () => showTab("checks");
 
 // ---------- Approaches: approach x role table and algorithm pool (segments.matrix) ----------
 const ROLE_HEAD = { method: "usable methods", benchmark: "usable datasets / benchmarks", theory: "theory",
@@ -1860,6 +1865,9 @@ async function renderApproaches() {
   let m;
   try { m = await (await fetch("/api/approaches")).json(); }
   catch (e) { pane.innerHTML = `<p class="empty">Not loaded: ${esc(errText(e))}</p>`; return; }
+  let rep = null;   // which approaches are reproduced by code (Checks tab)
+  try { rep = (await (await fetch("/api/checks")).json()).reproductions; } catch { rep = null; }
+  const rBadge = a => { const r = approachRepro(a.name, rep); return r ? reproBadge(r.status, r.reason || "") : ""; };
   if (!m.approaches.length) {
     pane.innerHTML = `<p class="empty">No approaches yet. They are found from the introductions of the papers
       (one LLM request per group of up to 15 papers) after papers are processed and on start.</p>`;
@@ -1886,7 +1894,7 @@ async function renderApproaches() {
   const chip = ([a, i]) => `<span class="apChip" data-a="${i}" title="${esc(a.description)}" style="display:inline-block;
     margin:2px 3px;padding:2px 7px;border-radius:10px;cursor:pointer;font-size:11px;border:1px solid #2563eb;
     background:${methodsOf(a) ? "#e8efff" : "#fff"};${methodsOf(a) ? "" : "border-style:dashed"}">${esc(a.name)}
-    <b style="color:${methodsOf(a) ? "#2563eb" : "#c0392b"}">${methodsOf(a) || "–"}</b></span>`;
+    <b style="color:${methodsOf(a) ? "#2563eb" : "#c0392b"}">${methodsOf(a) || "–"}</b>${rBadge(a)}</span>`;
   const pipeline = (m.stages || []).length ? `<div id="apPipeline" style="margin:4px 0 10px">${stageList.map((s, k) => `
       ${k ? '<div style="text-align:center;color:#2563eb;font-size:16px;line-height:14px">▼</div>' : ""}
       <div style="border:1px solid #2563eb;border-radius:6px;padding:5px 6px;background:var(--panel, #fff)">
@@ -1899,7 +1907,7 @@ async function renderApproaches() {
       <div style="font-size:11px;color:var(--muted);margin-top:3px">Number in a chip = papers that offer usable methods or
         data for it; dashed, <span style="color:#c0392b">–</span> = none yet.</div></div>` : "";
   const rowOf = ([a, i]) => `<tr><td class="apName" data-a="${i}" title="${esc(a.description)}"
-        style="padding:5px 6px 5px 0;cursor:pointer;border-bottom:1px solid var(--line, #eee)">${esc(a.name)}</td>
+        style="padding:5px 6px 5px 0;cursor:pointer;border-bottom:1px solid var(--line, #eee)">${esc(a.name)}${rBadge(a)}</td>
         ${m.roles.map(r => cell(a, i, r)).join("")}</tr>`;
   const stageHead = s => s.name ? `<tr><td colspan="${m.roles.length + 1}" style="padding:7px 4px 3px;font-weight:600;
         font-size:12px;color:#2563eb;border-bottom:2px solid #2563eb">${s.position}. ${esc(s.name)}</td></tr>` : "";
@@ -1907,7 +1915,9 @@ async function renderApproaches() {
     goal: stages in order, each with its approaches (algorithm families; approaches of one stage are alternatives).
     Below, per stage, approach × the role papers play for it: a number = papers, darker = more,
     <span style="color:#c0392b">–</span> = gap. Click a number for its papers, an approach for its description and
-    algorithm pool, a paper or entry to show it in the graph.</p>
+    algorithm pool, a paper or entry to show it in the graph.${rep ? ` Badges: ${reproBadge("reproduced")} results reproduced by
+    code, ${reproBadge("inconsistent")} reproduced and the paper contradicts itself, ${reproBadge("partial")} partly,
+    ${reproBadge("formula only")} formula only, ${reproBadge("not reproducible")} not reproducible here (✔ Checks tab).` : ""}</p>
     ${pipeline}
     <table id="apMatrix" style="font-size:12px;border-collapse:collapse;width:100%">
       <tr><th style="text-align:left;padding:4px">Approach</th>${m.roles.map(r =>
@@ -1960,9 +1970,166 @@ async function renderApproaches() {
     const a = m.approaches[+td.dataset.a];
     mark(td);
     sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)}</div><div style="font-size:12px">${esc(a.description)}</div>
-      <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div>`;
+      <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div>
+      ${(() => { const r = approachRepro(a.name, rep); if (!r) return "";
+        return `<div style="margin-top:6px"><div class="k" style="font-size:12px">Reproduction by code${reproBadge(r.status)}</div>` +
+          (r.items.length ? r.items.map(reproBlock).join("") : `<div style="font-size:12px;color:var(--muted)">${esc(r.reason || "")}</div>`) + "</div>"; })()}`;
     bindNodes(sel);
   });
+}
+
+// ---------- Checks: evidence sentences, relation rules, reproductions (checks.py; no LLM) ----------
+const REPRO_BADGE = {
+  "reproduced": ["✓", "#15803d", "#dcfce7", "Reproduced: the code recomputes the paper's results from its printed data"],
+  "inconsistent": ["⚠", "#b45309", "#fef3c7", "Reproduced, and the paper contradicts itself somewhere (see the failed checks)"],
+  "partial": ["◐", "#1d4ed8", "#dbeafe", "Partly reproduced"],
+  "formula only": ["ƒ", "#6b21a8", "#f3e8ff", "Only the formula is checked against the code"],
+  "not reproducible": ["–", "#6b7280", "#f3f4f6", "Not reproducible here"],
+};
+const reproBadge = (status, title = "") => {
+  const [sym, fg, bg, tip] = REPRO_BADGE[status] || REPRO_BADGE["not reproducible"];
+  return `<span class="reproBadge" title="${esc(title || tip)}" style="display:inline-block;min-width:14px;text-align:center;
+    font-size:11px;font-weight:700;color:${fg};background:${bg};border:1px solid ${fg};border-radius:8px;padding:0 4px;
+    margin-left:4px">${sym}</span>`;
+};
+// the best status of an approach's reproductions (one approach may have several papers)
+const approachRepro = (name, rep) => {
+  const its = (rep?.items || []).filter(r => r.approaches.includes(name));
+  for (const st of ["reproduced", "inconsistent", "partial", "formula only"])
+    if (its.some(r => r.status === st)) return { status: st, items: its };
+  const nr = (rep?.not_reproducible || []).find(x => x.approach === name);
+  return nr ? { status: "not reproducible", items: [], reason: nr.reason } : null;
+};
+const checkLine = c => `<li style="margin:2px 0"><span style="color:${c.ok ? "#15803d" : "#b91c1c"};font-weight:700">
+  ${c.ok ? "✓" : "✗"}</span> ${esc(c.check)}: <span style="color:var(--muted)">${esc(c.detail)}</span>
+  ${c.grounded === false ? '<span class="badge" style="background:#fee2e2" title="The quote this check relies on was not found in the knowledge base">quote not in KB</span>' : ""}</li>`;
+const reproBlock = r => `<details style="margin:4px 0;font-size:12px"${r.status === "inconsistent" ? " open" : ""}>
+  <summary>${reproBadge(r.status)} <b>${esc(r.paper)}</b> <span style="color:var(--muted)">(${esc(r.level)} level)</span></summary>
+  <div style="margin:3px 0 3px 18px">${esc(r.what)}${r.approaches?.length ? `<br><span style="color:var(--muted)">Approach: ${r.approaches.map(esc).join(", ")}</span>` : ""}
+  ${r.checks.length ? `<ul style="margin:3px 0;padding-left:16px">${r.checks.map(checkLine).join("")}</ul>` : ""}
+  ${r.table ? `<table style="font-size:11px;border-collapse:collapse;margin-top:3px"><tr><th style="text-align:left">compound</th>
+    <th>code</th><th>paper (calc.)</th><th>paper (obs.)</th><th></th></tr>${r.table.map(t => `<tr><td>${esc(t.compound)}</td>
+    <td style="text-align:right;padding:0 6px">${t.code}</td><td style="text-align:right;padding:0 6px">${esc(t.paper_calc)}</td>
+    <td style="text-align:right;padding:0 6px">${esc(t.paper_obs)}</td><td>${t.reproduced ? "✓" : "✗"}</td></tr>`).join("")}</table>` : ""}</div></details>`;
+
+async function renderChecks() {
+  const pane = document.getElementById("checksPane");
+  let d;
+  try { d = await (await fetch("/api/checks")).json(); }
+  catch (e) { pane.innerHTML = `<p class="empty">Not loaded: ${esc(errText(e))}</p>`; return; }
+  const ev = d.evidence, rules = d.rules, rep = d.reproductions, rx = d.reactions;
+  const nodeA = (id, label) => `<a href="#" data-node="${esc(id)}">${esc(label)}</a>`;
+  // 1. reproductions: one status per approach
+  const counts = {};
+  (rep?.items || []).forEach(r => r.approaches.forEach(a => { counts[a] = approachRepro(a, rep).status; }));
+  (rep?.not_reproducible || []).forEach(x => { counts[x.approach] ??= "not reproducible"; });
+  const nStatus = st => Object.values(counts).filter(v => v === st).length;
+  const byReason = {};
+  (rep?.not_reproducible || []).forEach(x => (byReason[x.reason] ||= []).push(x.approach));
+  const reproHtml = rep ? `
+    <div style="font-size:12px;margin:4px 0">${Object.keys(counts).length} approaches:
+      ${["reproduced", "inconsistent", "partial", "formula only", "not reproducible"].map(st =>
+        `${reproBadge(st)} ${nStatus(st)} ${st === "inconsistent" ? "reproduced, paper inconsistent" : st}`).join(" · ")}
+      <span style="color:var(--muted)">(${esc(rep.at || "")})</span></div>
+    ${rep.items.map(reproBlock).join("")}
+    <details style="font-size:12px;margin-top:4px"><summary>Not reproducible here (${(rep.not_reproducible || []).length})</summary>
+      ${Object.entries(byReason).map(([why, xs]) => `<div style="margin:4px 0 4px 12px"><i>${esc(why)}</i>: ${xs.map(esc).join(", ")}</div>`).join("")}</details>`
+    : `<p class="empty">No reproductions for this project yet (run examples/verify_reactions.py).</p>`;
+  // 2. evidence sentences
+  const evHtml = ev ? `<div style="font-size:12px">${ev.quotes} quoted sentences: <b style="color:#15803d">${ev.grounded} grounded</b>,
+      <b style="color:#b45309">${ev.weak} weak</b>, <b style="color:#b91c1c">${ev.fabricated} fabricated</b>
+      <span style="color:var(--muted)">(content words found in order in the PDF: ≥ ${ev.thresholds.grounded} grounded,
+      &lt; ${ev.thresholds.fabricated} fabricated; ${esc(ev.at || "")})</span>
+      ${ev.weak + ev.fabricated ? `<button id="ckApply" style="margin-left:6px" title="Fabricated quotes are deleted, with a relation that has no quote left; weak quotes are marked">Remove fabricated, mark weak</button>` : ""}</div>
+    ${ev.papers.map(p => `<details style="font-size:12px;margin:3px 0"><summary>${nodeA(p.paper_id, p.title)} (${p.items.length})</summary>
+      ${p.error ? `<div class="notice">${esc(p.error)}</div>` : ""}<ul style="margin:2px 0;padding-left:16px">${p.items.map(b =>
+        `<li><span style="color:${b.grade === "fabricated" ? "#b91c1c" : "#b45309"};font-weight:600">${b.grade}</span>
+        ${b.match} · ${b.kind} · p. ${b.page}: “${esc(b.quote)}”</li>`).join("")}</ul></details>`).join("")}`
+    : `<p class="empty">Not checked yet.</p>`;
+  // 3. relation rules
+  const sev = { Violation: ["✗", "#b91c1c"], Warning: ["⚠", "#b45309"], Info: ["i", "#6b7280"] };
+  const ruleRows = (rules?.rows || []).flatMap(r => r.issues.map(i => ({ ...r, i })));
+  const ruleNames = rules ? Object.keys(rules.by_rule) : [];
+  const rulesHtml = rules ? `<div style="font-size:12px">${rules.claims} relations checked: ${rules.violations} with a violation,
+      ${rules.warnings} with a warning only. By rule: ${Object.entries(rules.by_rule).map(([k, v]) => `${esc(k)} ${v}`).join(", ")}</div>
+    <div style="font-size:12px;margin:3px 0">Show <select id="ckRule"><option value="">violations and warnings</option>
+      ${ruleNames.map(n => `<option>${esc(n)}</option>`).join("")}</select></div>
+    <table id="ckRules" style="font-size:11px;border-collapse:collapse;width:100%"></table>` : `<p class="empty">Not checked yet.</p>`;
+  // 4. generated reactions (examples/verify_reactions.py)
+  const rxHtml = rx ? `<table style="font-size:11px;border-collapse:collapse">${rx.reactions.map(r => `<tr>
+      <td style="padding:1px 6px">${esc(r.amine)}</td><td style="padding:1px 6px">${esc(r.site)}</td>
+      <td style="padding:1px 6px">${r.layer1 === "pass" ? "✓ balanced" : "✗ " + esc(r.layer1)}</td>
+      <td style="padding:1px 6px"><b>${esc(r.status)}</b> ${r.issues.filter(i => i.severity !== "Info").map(i => `<br>${esc(i.severity)}: ${esc(i.message)}`).join("")}</td></tr>`).join("")}</table>
+    <div style="font-size:11px;color:var(--muted)">Formulas (paper vs code): ${rx.formulas.filter(f => f.id !== "control").map(f =>
+      `${esc(f.id)} ${f.equivalent && f.units_ok ? "✓" : "✗"}`).join(", ")} · Controls that must fail: ${[...rx.controls, ...rx.formulas.filter(f => f.id === "control")].map(c => c.rejected ? "✓ rejected" : "✗ NOT rejected").join(", ")}</div>
+    ${(rx.cnl || []).some(r => r.facts.length) ? `<details style="font-size:12px;margin-top:4px"><summary>Controlled-language facts
+      (the LLM restates each cited sentence in fixed patterns, a grammar parses them, every name and number must be in
+      the original sentence)</summary>${rx.cnl.filter(r => r.facts.length || r.checks.length).map(r => `<div style="margin:4px 0 4px 10px">
+      <b>${esc(r.amine)} ${esc(r.site)}</b> (${esc(r.verdict || "not judged")})<ul style="margin:2px 0;padding-left:16px">
+      ${r.facts.map(f => `<li>${f.missing.length ? `<span style="color:#b91c1c">not grounded (${esc(f.missing.join(", "))})</span>` : '<span style="color:#15803d">grounded</span>'}:
+        ${esc(f.sentence)} <span style="color:var(--muted)">(${esc(f.paper.slice(0, 50))}, p. ${f.page})</span></li>`).join("")}
+      ${r.rejected.map(c => `<li style="color:#b45309">rejected by the grammar: ${esc(c)}</li>`).join("")}
+      ${r.checks.map(checkLine).join("")}</ul></div>`).join("")}</details>` : ""}`
+    : `<p class="empty">None.</p>`;
+  const head = (t, sub) => `<div class="k" style="font-size:13px;margin-top:12px;border-bottom:1px solid var(--line, #ddd)">${t}</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:3px">${sub}</div>`;
+  pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">Deterministic checks of this project, without an
+      LLM. They run after each processing run; the button runs them now.
+      <button id="ckRun">${d.status.running ? "Running…" : "Run checks"}</button> <span id="ckStatus">${esc(d.status.text || "")}</span></p>
+    ${head("Reproduced results", "Results of papers recomputed by code from the data the paper prints (examples/reproduce*.py). ⚠ = the code reproduces the paper, and some number the paper prints does not follow from its own data.")}
+    ${reproHtml}
+    ${head("Evidence sentences", "Every sentence the LLM quoted must be in the PDF. New papers: fabricated quotes are dropped before they reach the graph.")}
+    ${evHtml}
+    ${head("Relation rules", "K1 numbers and K2 species of a relation must be written in its quotes; K3 weak quote; K4 the quote names neither end; K5 no quote. SHACL rules in shapes/kg_claims.ttl.")}
+    ${rulesHtml}
+    ${head("Generated reactions", "Amine + OH reactions of examples/amine_oh_graph.py: atom, charge and spin balance and the literature rules R1-R7.")}
+    ${rxHtml}
+    <div id="ckDetail" style="margin-top:10px;border-top:1px solid var(--line, #ddd)"></div>`;
+  const detail = pane.querySelector("#ckDetail");
+  const bind = root => root.querySelectorAll("a[data-node]").forEach(el => el.onclick = e => {
+    e.preventDefault();
+    const id = el.dataset.node;
+    if (network && nodesDS.get(id)) { network.selectNodes([id]); network.focus(id, { scale: 1.1, animation: true }); }
+    showDetail(id, detail).then(() => detail.scrollIntoView({ behavior: "smooth", block: "start" }));
+  });
+  const drawRules = () => {
+    const tbl = pane.querySelector("#ckRules");
+    if (!tbl) return;
+    const want = pane.querySelector("#ckRule").value;
+    const rows = ruleRows.filter(r => want ? r.i.rule === want : r.i.severity !== "Info").slice(0, 300);
+    tbl.innerHTML = rows.map(r => `<tr style="border-top:1px solid var(--line, #eee)">
+      <td style="color:${sev[r.i.severity][1]};font-weight:700;padding:2px 4px" title="${r.i.severity}">${sev[r.i.severity][0]}</td>
+      <td style="padding:2px 4px;white-space:nowrap">${esc(r.i.rule)}</td>
+      <td style="padding:2px 4px">${nodeA(r.source, r.source_label)} —${esc(r.relation)}→ ${nodeA(r.target, r.target_label)}
+        ${r.i.value ? `<br><b>${esc(r.i.value)}</b>` : ""}<br><span style="color:var(--muted)" title="${esc(r.quote)}">“${esc(r.quote.slice(0, 160))}${r.quote.length > 160 ? "…" : ""}”</span>
+        <br><span style="color:var(--muted)">${esc(r.paper)}</span></td></tr>`).join("") ||
+      `<tr><td class="empty">Nothing.</td></tr>`;
+    bind(tbl);
+  };
+  if (rules) { pane.querySelector("#ckRule").onchange = drawRules; drawRules(); }
+  bind(pane);
+  pane.querySelector("#ckRun").onclick = async () => {
+    await fetch("/api/checks/run", { method: "POST" });
+    pane.querySelector("#ckRun").textContent = "Running…";
+    const poll = async () => {
+      const s = await (await fetch("/api/checks")).json();
+      const st = pane.querySelector("#ckStatus");
+      if (st) st.textContent = s.status.text || "";
+      if (s.status.running) setTimeout(poll, 1000); else renderChecks();
+    };
+    setTimeout(poll, 500);
+  };
+  if (d.status.running)   // checks started after a processing run: show the result when they finish
+    setTimeout(() => { if (!pane.hidden) renderChecks(); }, 1500);
+  const apply = pane.querySelector("#ckApply");
+  if (apply) apply.onclick = async () => {
+    if (!confirm(`Delete the ${ev.fabricated} fabricated quote(s) from the knowledge base (a relation with no quote left is deleted too) and mark the ${ev.weak} weak one(s)? This cannot be undone; the deleted items stay listed in each paper's metadata.`)) return;
+    apply.disabled = true;
+    const r = await fetch("/api/checks/apply-evidence", { method: "POST" });
+    const out = await r.json();
+    alert(r.ok ? `Removed ${out.relations_removed} relation(s) and ${out.mentions_removed} mention(s); marked ${out.marked_weak} weak.` : (out.detail || "Failed"));
+    renderChecks();
+  };
 }
 
 // ---------- Papers to download next (discover.recommended) ----------

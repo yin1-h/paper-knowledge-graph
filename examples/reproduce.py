@@ -1,0 +1,227 @@
+"""Layer 5 of verify_reactions.py: reproduce results of papers, not only quote them.
+
+  galano2008    data level: Galano and Alvarez-Idaboy (2008) give calculated k(T) for MA, EA and DMA + OH
+                (Table 3, 290-310 K). Refitting ln k = ln A - Ea/(R T) must give the Arrhenius parameters the paper
+                states; the printed fit equations must give back Table 3; the branching ratios of Table 4 must add
+                up to 100 %; and the paper's own comparisons with experiment must hold.
+  atkinson1987  method level: sar_oh.py implements the SAR of Atkinson (1987); with the paper's parameters it must
+                give the 'Calculated' column of Table VII for the N-containing compounds, to the printed digits.
+                As an application (not a check), the same code estimates site branching ratios for the amines of
+                examples/out, next to the literature verdicts.
+
+Tables and statements are parsed from the knowledge base text; every value that had to be read from the PDF page
+image (1987 scan) is marked as such in verify_specs/amine_oh_kinetics.json.
+"""
+import re
+
+import numpy as np
+
+import sar_oh
+
+R_KCAL = 1.98720425864083e-3          # kcal mol-1 K-1
+R_CAL = R_KCAL * 1000
+
+
+def _sci(m, e) -> float:
+    return float(m) * 10 ** -int(e)
+
+
+def _section(text: str, start: str, end: str) -> str:
+    i = text.find(start)
+    if i < 0:
+        return ""
+    j = text.find(end, i + len(start))
+    return text[i: j if j > 0 else None]
+
+
+# ---------------------------------------------------------------- Galano 2008
+
+def galano(lib, s: dict) -> dict:
+    page3 = " ".join(lib.page_text(s["paper"], s["table3_page"]))
+    page4 = " ".join(lib.page_text(s["paper"], s["text_page"]))
+    tol = s["tol"]
+    out = {"paper": s["paper"], "what": s["what"], "checks": []}
+
+    def check(name, ok, detail, grounded=True):
+        out["checks"].append({"check": name, "ok": bool(ok), "grounded": grounded, "detail": detail})
+
+    # Table 3: T, k(MA), k(EA), k(DMA); then two rows of experimental values
+    t3 = _section(page3, "Table 3.", "a MA )")
+    sci = r"(\d\.\d+) × 10-(\d+)"
+    rows = [(float(m[1]), _sci(m[2], m[3]), _sci(m[4], m[5]), _sci(m[6], m[7]))
+            for m in re.finditer(rf"\b(\d{{3}}(?:\.\d+)?) {sci} {sci} {sci}", t3)]
+    exp = [(_sci(m[2], m[3]), _sci(m[4], m[5]), _sci(m[6], m[7])) for m in re.finditer(rf"(exp[\d,]+) {sci} {sci} {sci}", t3)]
+    T = np.array([r[0] for r in rows])
+    k = {a: np.array([r[i + 1] for r in rows]) for i, a in enumerate(("MA", "EA", "DMA"))}
+    check("Table 3 parsed from the knowledge base", len(rows) == 11 and len(exp) == 2,
+          f"{len(rows)} temperature rows (expected 11), {len(exp)} experimental rows (expected 2)")
+
+    # 1. refit Arrhenius
+    Ea_q = lib.grounded(s["paper"], s["text_page"], s["Ea_text"]["quote"])
+    fit = {}
+    for a in k:
+        slope, icpt = np.polyfit(1 / T, np.log(k[a]), 1)
+        fit[a] = {"Ea_kcal": -slope * R_KCAL, "A": float(np.exp(icpt))}
+        want = s["Ea_text"][a]
+        check(f"{a}: Ea refitted from Table 3 = Ea stated in the text",
+              abs(fit[a]["Ea_kcal"] - want) <= tol["Ea_kcal"],
+              f"fit {fit[a]['Ea_kcal']:.2f}, text {want} kcal/mol", Ea_q)
+
+    # 2. printed fit equations: A, and the exponent read as cal/mol (x/RT, as printed) or as K (x/T)
+    for e in s["equations"]:
+        a = e["amine"]
+        g = lib.grounded(s["paper"], s["text_page"], e["quote"])
+        check(f"{a}: printed A = refitted A", abs(e["A"] / fit[a]["A"] - 1) <= tol["A_rel"],
+              f"printed {e['A']:.3g}, fit {fit[a]['A']:.3g}", g)
+        dev_RT = np.max(np.abs(e["A"] * np.exp(e["exponent"] / (R_CAL * T)) / k[a] - 1))
+        dev_T = np.max(np.abs(e["A"] * np.exp(e["exponent"] / T) / k[a] - 1))
+        check(f"{a}: printed equation gives back Table 3", min(dev_RT, dev_T) <= tol["k_rel"],
+              f"largest deviation {dev_RT:.1%} read as x/RT (cal/mol), {dev_T:.1%} read as x/T (K); "
+              f"text Ea/R = {s['Ea_text'][a] / R_KCAL:.0f} K vs printed x = {-e['exponent']}", g)
+
+    # 3. Table 4: branching ratios per amine add up to 100 %
+    t4 = _section(page3, "Table 4.", "a MA )")
+    b_rows = [list(map(float, m[2].split())) for m in re.finditer(r"\b(29\d|30\d|310|298\.15) ((?:\d+\.\d ){6}\d+\.\d)", t4)]
+    worst = 0.0
+    for r in b_rows:
+        for grp in (r[0:2], r[2:5], r[5:7]):
+            worst = max(worst, abs(sum(grp) - 100))
+    check("Table 4: branching ratios of each amine add up to 100 %", b_rows and worst <= tol["branching_sum"],
+          f"{len(b_rows)} rows parsed, largest |sum - 100| = {worst:.2f} %")
+
+    # 4. the paper's own comparisons with experiment (at 298.15 K)
+    i298 = int(np.argmin(np.abs(T - 298.15)))
+    calc = {a: k[a][i298] for a in k}
+    ratios = {a: [ex[j] / calc[a] for ex in exp] for j, a in enumerate(("MA", "EA", "DMA"))}
+    c1, c2 = s["claims"]
+    check("claim: calculated and experimental k differ by less than 1 order of magnitude",
+          all(1 / 10 < r < 10 for v in ratios.values() for r in v),
+          "exp / calc: " + ", ".join(f"{a} {min(v):.2f}-{max(v):.2f}" for a, v in ratios.items()),
+          lib.grounded(s["paper"], s["table3_page"], c1["quote"]))
+    ma = calc["MA"] / np.mean([ex[0] for ex in exp])
+    check("claim: MA calculated is about one-third of experiment", c2["range"][0] <= ma <= c2["range"][1],
+          f"calc / mean exp = {ma:.2f}", lib.grounded(s["paper"], s["table3_page"], c2["quote"]))
+    out["fit"] = fit
+    return out
+
+
+# ---------------------------------------------------------------- Atkinson 1987
+
+def _rounds_to(value: float, printed: str) -> bool:
+    dec = len(printed.split(".")[1]) if "." in printed else 0
+    return round(value, dec) == float(printed)
+
+
+def atkinson(lib, s: dict, runs: dict) -> dict:
+    out = {"paper": s["paper"], "what": s["what"], "params": [], "table7": [], "checks": []}
+    for p in s["params"]:
+        g = bool(p["quote"]) and lib.grounded(s["paper"], p["page"], p["quote"])
+        source = "text" if g else ("page image" if p.get("image_page") else "NOT FOUND")
+        out["params"].append({"name": p["name"], "paper": p["value"], "code": sar_oh.PARAMS[p["name"]],
+                              "same": sar_oh.PARAMS[p["name"]] == p["value"], "source": source,
+                              "image_page": p.get("image_page", "")})
+    t = s["table7"]
+    page = " ".join(lib.page_text(s["paper"], t["page"]))
+    tokens = set(re.findall(r"\d+(?:\.\d+)?", page))
+    for r in t["rows"]:
+        k = sar_oh.k_total(r["smiles"]) / t["unit"]
+        out["table7"].append({"compound": r["name"], "smiles": r["smiles"], "code": round(k, 2), "paper_calc": r["calc"],
+                              "paper_obs": r["obs"], "reproduced": _rounds_to(k, r["calc"]),
+                              "numbers_in_text": r["calc"] in tokens and r["obs"] in tokens})
+    rep = sum(x["reproduced"] for x in out["table7"])
+    out["checks"].append({"check": "code parameters = paper parameters", "ok": all(p["same"] for p in out["params"]),
+                          "detail": ", ".join(f"{p['name']} ({p['source']})" for p in out["params"])})
+    out["checks"].append({"check": "Table VII 'Calculated' reproduced to the printed digits",
+                          "ok": rep == len(out["table7"]), "detail": f"{rep} / {len(out['table7'])} compounds"})
+    f = s["claims"][0]["factor"]
+    worst = max(max(float(x["paper_obs"]) / x["code"], x["code"] / float(x["paper_obs"])) for x in out["table7"])
+    out["checks"].append({"check": f"claim: calculated and observed agree within a factor of {f}",
+                          "ok": worst <= f, "detail": f"largest factor {worst:.2f}",
+                          "grounded": lib.grounded(s["paper"], s["claims"][0]["page"], s["claims"][0]["quote"])})
+
+    # application: SAR branching ratios for the sites of the amine_oh_graph runs (not a check)
+    app = []
+    for label, d in runs.items():
+        if not d.get("reactions"):
+            continue
+        smi = d["reactions"][0]["reactants"][0]["smiles"]
+        try:
+            per_atom = {x["atom"]: x["k"] for x in sar_oh.sites(smi)}
+        except sar_oh.NotCovered as e:
+            app.append({"amine": label, "smiles": smi, "not_covered": str(e)})
+            continue
+        tot = sum(per_atom.values())
+        for r in d["reactions"]:
+            ks = sum(per_atom.get(i, 0.0) for i in r["site"]["equivalent_atoms"])
+            lit = r.get("literature") or {}
+            app.append({"amine": label, "site": r["site"]["kind"], "sar_branching": ks / tot,
+                        "literature": lit.get("branching_ratio"), "verdict": lit.get("verdict")})
+        app.append({"amine": label, "sar_k_total": tot})
+    out["application"] = app
+    return out
+
+
+def run(lib, spec: dict, runs: dict) -> dict:
+    import reproduce_more
+    r = spec["reproductions"]
+    res = {"galano2008": galano(lib, r["galano2008"]), "atkinson1987": atkinson(lib, r["atkinson1987"], runs)}
+    for key, fn in reproduce_more.RUNNERS.items():
+        res[key] = fn(lib, r[key])
+    return res
+
+
+def items(res: dict, spec: dict) -> dict:
+    """The reproductions in one list, keyed by approach, for the KG generator's Checks and Approaches tabs."""
+    r = spec["reproductions"]
+    out = []
+    for key, x in res.items():
+        checks = x["checks"]
+        status = x.get("status") or ("reproduced" if all(c["ok"] for c in checks) else "inconsistent")
+        level = x.get("level") or ("data" if key == "galano2008" else "method")
+        extra = {}
+        if key == "atkinson1987":
+            extra["table"] = x["table7"]
+            extra["params"] = x["params"]
+            extra["application"] = x["application"]
+        out.append({"id": key, "paper": x["paper"], "approaches": r[key]["approaches"], "level": level,
+                    "what": x["what"], "status": status, "checks": checks, **extra})
+    st = spec["approach_status"]
+    for p in st["partial"]:
+        out.append({"id": "partial:" + p["approach"], "paper": p["paper"], "approaches": [p["approach"]],
+                    "level": "data", "what": p["what"], "status": "partial", "checks": []})
+    for p in st["formula_only"]:
+        out.append({"id": "formula:" + p["approach"], "paper": p["paper"], "approaches": [p["approach"]],
+                    "level": "formula", "what": p["what"], "status": "formula only", "checks": []})
+    not_rep = [{"approach": a, "reason": why} for why, names in st["not_reproducible"].items() for a in names]
+    return {"items": out, "not_reproducible": not_rep}
+
+
+def show(res: dict):
+    g = res["galano2008"]
+    print(f"Layer 5: reproduction")
+    print(f"  Galano 2008 ({g['what'].split(':')[0]})")
+    for c in g["checks"]:
+        flag = "ok  " if c["ok"] else "FAIL"
+        print(f"    {flag} {c['check']}: {c['detail']}" + ("" if c["grounded"] else "  [quote NOT in KB]"))
+    a = res["atkinson1987"]
+    print(f"  Atkinson 1987 ({a['what'].split(':')[0]})")
+    for c in a["checks"]:
+        print(f"    {'ok  ' if c['ok'] else 'FAIL'} {c['check']}: {c['detail']}")
+    for x in a["table7"]:
+        if not x["reproduced"]:
+            print(f"      not reproduced: {x['compound']} code {x['code']} vs paper {x['paper_calc']}")
+    for key in ("barnes2016", "li2014", "onel2015", "tian2009"):
+        x = res[key]
+        print(f"  {x['paper'][:70]} ({x['level']}) -> {x['status']}")
+        for c in x["checks"]:
+            print(f"    {'ok  ' if c['ok'] else 'FAIL'} {c['check']}: {c['detail'][:300]}"
+                  + ("" if c["grounded"] else "  [quote NOT in KB]"))
+    print("  application, not a check: SAR site branching for the amines of examples/out")
+    for x in a["application"]:
+        if "site" in x:
+            print(f"    {x['amine']:4} {x['site']:24} SAR {x['sar_branching']:6.1%}   literature: "
+                  f"{x['literature'] or '-'} ({x['verdict'] or 'not judged'})")
+        elif "sar_k_total" in x:
+            print(f"    {x['amine']:4} SAR k(298 K) total = {x['sar_k_total']:.3g} cm3 molecule-1 s-1")
+        else:
+            print(f"    {x['amine']:4} not covered by the SAR: {x['not_covered']}")

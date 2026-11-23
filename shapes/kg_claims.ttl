@@ -1,0 +1,30 @@
+@prefix sh:  <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix ex:  <urn:paperkg:check#> .
+
+# Rules over every relation ("claim") of the knowledge graph; features are written by kg_rules.py.
+# One shape per rule, so each keeps its own severity.
+
+ex:K1 a sh:NodeShape ; sh:targetClass ex:Claim ; 
+    sh:property [ sh:severity sh:Violation ; sh:path ex:missingNumber ; sh:maxCount 0 ;
+        sh:message "K1 numbers: a number of the claim is not written in its quotes" ] .
+
+ex:K2 a sh:NodeShape ; sh:targetClass ex:Claim ; 
+    sh:property [ sh:severity sh:Violation ; sh:path ex:speciesMixup ; sh:maxCount 0 ;
+        sh:message "K2 species: the quote writes a look-alike species" ] .
+
+ex:K2b a sh:NodeShape ; sh:targetClass ex:Claim ; 
+    sh:property [ sh:severity sh:Warning ; sh:path ex:missingSpecies ; sh:maxCount 0 ;
+        sh:message "K2 species: a formula of the claim is not written in its quotes" ] .
+
+ex:K3 a sh:NodeShape ; sh:targetClass ex:Claim ; 
+    sh:property [ sh:severity sh:Warning ; sh:path ex:evidence ; sh:in ( "grounded" ) ;
+        sh:message "K3 evidence: the quote matches the PDF only weakly" ] .
+
+ex:K4 a sh:NodeShape ; sh:targetClass ex:Claim ; 
+    sh:property [ sh:severity sh:Info ; sh:path ex:namesAnEnd ; sh:hasValue true ;
+        sh:message "K4 names: the quote names neither end of the relation" ] .
+
+ex:K5 a sh:NodeShape ; sh:targetClass ex:Claim ; 
+    sh:property [ sh:severity sh:Warning ; sh:path ex:hasQuote ; sh:hasValue true ;
+        sh:message "K5 quote: the relation has no quoted sentence" ] .

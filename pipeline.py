@@ -22,6 +22,8 @@ import graphrag
 import grobid
 import kb
 import llm_local
+import checks
+import evidence_check
 import metadata
 import search
 import paragraphs
@@ -627,6 +629,11 @@ def ingest(h, meta: dict, struct=None):
     f = kb.get_file(h)
     kb.set_file(h, note="Locating source sentences in the PDF...")
     mentions = locate_mentions(f["path"], meta, kb.node_id)
+    # every quoted sentence must be in the PDF: claims whose quote the paper does not contain are dropped
+    evidence_check.score_mentions(f["path"], mentions)
+    meta, mentions, dropped = evidence_check.drop_unsupported(meta, mentions, kb.node_id)
+    if dropped:
+        print(f"{f['file_name']}: dropped {len(dropped)} claim(s) whose quoted sentence is not in the paper")
     kb.set_file(h, note="Reading the structure of the paper (sections, paragraphs, figures)...")
     struct = parse_structure(f["path"], meta, struct)
     for m in mentions:
@@ -694,6 +701,8 @@ def finish_when_idle():
         label_segments()
         classify_background()
         atomize_methods()
+        index_status["text"] = "Checking evidence sentences and relation rules (no LLM)..."
+        checks.run()
     except graphrag.Stopped:
         pass
     except Exception:

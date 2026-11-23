@@ -1,0 +1,652 @@
+{
+  "about": "Formulas and table values from papers of the project 'Amine OH reactions', translated by hand into checkable form. Each entry quotes the passage text it comes from; verify_reactions.py first checks that the quote really is in the knowledge base (paper and page), then checks the code against it. The translation itself (quote -> formula) is the one step no program checks: 'reading' says how the quote was read.",
+  "formulas": [
+    {
+      "id": "F1",
+      "paper": "H migration in peroxy radicals under atmospheric conditions",
+      "page": 9,
+      "quote": "k(200–450 K) = A × (T /K)n × exp(−Ea/T )",
+      "reading": "superscript n lost in the text: (T/K)^n; Ea is given in K (table column Ea/K)",
+      "paper_formula": "A*(T/T0)**n*exp(-Ea/T)",
+      "code": {
+        "function": "modified_arrhenius_K",
+        "args": {
+          "T": "T",
+          "A": "A",
+          "n": "n",
+          "Ea_K": "Ea",
+          "T_ref": "T0"
+        }
+      },
+      "substitute": {
+        "T0": 1
+      },
+      "units": {
+        "T": "K",
+        "T0": "K",
+        "A": "1/s",
+        "n": "",
+        "Ea": "K"
+      }
+    },
+    {
+      "id": "F2",
+      "paper": "Reaction Mechanism Generator: Automatic construction of chemical kinetic mechanisms",
+      "page": 4,
+      "quote": "k(T) = A  T 1 K n exp  − Ea RT  (3)",
+      "reading": "the private-use characters are brackets of a fraction: A (T / 1 K)^n exp(-Ea / (R T))",
+      "paper_formula": "A*(T/T0)**n*exp(-Ea/(R*T))",
+      "code": {
+        "function": "modified_arrhenius",
+        "args": {
+          "T": "T",
+          "A": "A",
+          "n": "n",
+          "Ea": "Ea",
+          "T_ref": "T0",
+          "R_gas": "R"
+        }
+      },
+      "substitute": {
+        "T0": 1
+      },
+      "units": {
+        "T": "K",
+        "T0": "K",
+        "A": "cm**3/mol/s",
+        "n": "",
+        "Ea": "kJ/mol",
+        "R": "J/mol/K"
+      }
+    },
+    {
+      "id": "F3",
+      "paper": "Theoretical study of hydrogen abstraction by HO 2 radicals from primary straight chain amines C n H 2 n +1 -NH 2 ( n = 1–4)",
+      "page": 1,
+      "quote": "k = ATn exp(\u0002Ea/RT), (1)",
+      "reading": "\\u0002 is a minus sign lost in PDF extraction (the same character stands in 'cm3 mol\\u00021'); superscript n lost: A T^n exp(-Ea/(R T)), T in K",
+      "paper_formula": "A*T**n*exp(-Ea/(R*T))",
+      "code": {
+        "function": "modified_arrhenius",
+        "args": {
+          "T": "T",
+          "A": "A",
+          "n": "n",
+          "Ea": "Ea",
+          "T_ref": "T0",
+          "R_gas": "R"
+        }
+      },
+      "substitute": {
+        "T0": 1
+      },
+      "units": {
+        "T": "K",
+        "T0": "K",
+        "A": "cm**3/mol/s",
+        "n": "",
+        "Ea": "cal/mol",
+        "R": "cal/mol/K"
+      }
+    },
+    {
+      "id": "F4",
+      "paper": "Experimental and computational study of the thermal degradation of primary amines used in CO2 capture",
+      "page": 2,
+      "quote": "k = Ae−Ea RT (2)",
+      "reading": "fraction bar and superscript lost: A exp(-Ea/(R T)), the n = 0 case of the modified Arrhenius form",
+      "paper_formula": "A*exp(-Ea/(R*T))",
+      "code": {
+        "function": "modified_arrhenius",
+        "args": {
+          "T": "T",
+          "A": "A",
+          "n": "n",
+          "Ea": "Ea",
+          "T_ref": "T0",
+          "R_gas": "R"
+        }
+      },
+      "substitute": {
+        "n": 0,
+        "T0": 1
+      },
+      "units": {
+        "T": "K",
+        "T0": "K",
+        "A": "1/s",
+        "n": "",
+        "Ea": "kcal/mol",
+        "R": "J/mol/K"
+      }
+    }
+  ],
+  "constants": [
+    {
+      "id": "C1",
+      "paper": "Theoretical study of hydrogen abstraction by HO 2 radicals from primary straight chain amines C n H 2 n +1 -NH 2 ( n = 1–4)",
+      "page": 1,
+      "quote": "R is the gas constant (1.987 cal mol",
+      "value": 1.987,
+      "code": "R_CAL",
+      "rel_tol": 0.001
+    }
+  ],
+  "tables": [
+    {
+      "id": "T2",
+      "paper": "H migration in peroxy radicals under atmospheric conditions",
+      "page": 9,
+      "caption_quote": "Table 2. Rate coefﬁcients for allylic H migration in peroxy radicals with an endocyclic double bond",
+      "formula": "F1",
+      "T": 298,
+      "columns": "k(298 K)/s-1, A/s-1, n, Ea/K",
+      "footnotes": {
+        "a": "averaged temperature dependence from other reactions",
+        "b": "k(298 K) anchor value from relative rates, scaled"
+      },
+      "rel_tol": 0.1
+    },
+    {
+      "id": "T3",
+      "paper": "H migration in peroxy radicals under atmospheric conditions",
+      "page": 10,
+      "caption_quote": "Table 3. Rate coefﬁcients for allylic H migration in peroxy radicals with a double bond outside the TS ring",
+      "formula": "F1",
+      "T": 298,
+      "columns": "k(298 K)/s-1, A/s-1, n, Ea/K",
+      "footnotes": {
+        "a": "averaged temperature dependence from other reactions",
+        "b": "k(298 K) anchor value from relative rates, scaled"
+      },
+      "rel_tol": 0.1
+    }
+  ],
+  "reproductions": {
+    "galano2008": {
+      "paper": "Branching Ratios of Aliphatic Amines + OH Gas-Phase Reactions: A Variational Transition-State Theory Study",
+      "what": "data level: refit the Arrhenius parameters from the calculated k(T) of Table 3 and check the paper's own derived statements",
+      "table3_page": 3,
+      "table4_page": 3,
+      "text_page": 4,
+      "Ea_text": {
+        "quote": "the Arrhenius activation energies are 1.43, 0.09, and -0.38 kcal/mol",
+        "MA": 1.43,
+        "EA": 0.09,
+        "DMA": -0.38
+      },
+      "equations": [
+        {
+          "amine": "MA",
+          "A": 5.89e-11,
+          "exponent": -757,
+          "quote": "koVerall MA ) 5.89 × 10-11 e-757/RT"
+        },
+        {
+          "amine": "EA",
+          "A": 1.39e-11,
+          "exponent": -49,
+          "quote": "koVerall EA ) 1.39 × 10-11 e-49/RT"
+        },
+        {
+          "amine": "DMA",
+          "A": 2.72e-11,
+          "exponent": 200,
+          "quote": "koVerall DMA ) 2.72 × 10-11 e200/RT"
+        }
+      ],
+      "equation_reading": "printed as e^(x/RT) (checked in the PDF image, p. 326); read both as x in cal/mol (x/RT) and as x in K (x/T)",
+      "claims": [
+        {
+          "id": "order_of_magnitude",
+          "quote": "differing by less than 1 order of magnitude"
+        },
+        {
+          "id": "MA_one_third",
+          "quote": "calculated value that is about one-third of the experimental one",
+          "range": [
+            0.25,
+            0.42
+          ]
+        }
+      ],
+      "tol": {
+        "Ea_kcal": 0.05,
+        "A_rel": 0.03,
+        "k_rel": 0.03,
+        "branching_sum": 0.15
+      },
+      "approaches": [
+        "Variational transition-state-theory abstraction kinetics"
+      ]
+    },
+    "atkinson1987": {
+      "paper": "A structure‐activity relationship for the estimation of rate constants for the gas‐phase reactions of OH radicals with organic compounds",
+      "what": "method level: sar_oh.py implements the SAR; it must reproduce the 'Calculated' column of Table VII for the N-containing compounds",
+      "scan_note": "1987 scan: the text layer (OCR) loses exponents and some table entries; values not found in the text were read from the page image (PDF page given) and are marked source 'page image'",
+      "params": [
+        {
+          "name": "k_prim",
+          "value": 1.44e-13,
+          "page": 3,
+          "quote": "= 1.44 X"
+        },
+        {
+          "name": "k_sec",
+          "value": 8.38e-13,
+          "page": 3,
+          "quote": "= 8.38 x"
+        },
+        {
+          "name": "k_tert",
+          "value": 1.83e-12,
+          "page": 3,
+          "quote": "= 1.83 x lo-''"
+        },
+        {
+          "name": "F_CH2_CH_C",
+          "value": 1.29,
+          "page": 3,
+          "quote": "= 1.29 at 298 K"
+        },
+        {
+          "name": "F_CH3",
+          "value": 1.0,
+          "page": 2,
+          "quote": "1.00 by definition"
+        },
+        {
+          "name": "k_OH",
+          "value": 3.6e-14,
+          "page": 4,
+          "quote": "kOH = 3.6 x"
+        },
+        {
+          "name": "F_OH",
+          "value": 3.4,
+          "page": 5,
+          "quote": "3.4'",
+          "image_page": "PDF p. 6 (printed 804), Table I"
+        },
+        {
+          "name": "F_O_ether",
+          "value": 6.1,
+          "page": 5,
+          "quote": "6.1'",
+          "image_page": "PDF p. 6 (printed 804), Table I"
+        },
+        {
+          "name": "F_N",
+          "value": 10.0,
+          "page": 19,
+          "quote": null,
+          "image_page": "PDF p. 20 (printed 818), Table VI: F(X) = 10 for -NH2, -NH-, -N<, -NNO, -NNO2"
+        },
+        {
+          "name": "k_NH2",
+          "value": 2e-11,
+          "page": 19,
+          "quote": "-NH2 \n20"
+        },
+        {
+          "name": "k_NH",
+          "value": 6e-11,
+          "page": 19,
+          "quote": "INN \n60",
+          "image_page": "PDF p. 20, Table VI (>NH read as 'INN' by the OCR)"
+        },
+        {
+          "name": "k_N",
+          "value": 6e-11,
+          "page": 19,
+          "quote": ">N- \n60"
+        },
+        {
+          "name": "k_NNO",
+          "value": 0.0,
+          "page": 19,
+          "quote": null,
+          "image_page": "PDF p. 20, Table VI: >NNO, >NNO2 = 0 (footnote d, assumed)"
+        }
+      ],
+      "table7": {
+        "page": 20,
+        "image_page": "PDF p. 21 (printed 819), Table VII; compound names are not in the text layer",
+        "unit": 1e-12,
+        "rows": [
+          {
+            "name": "CH3NH2",
+            "smiles": "CN",
+            "calc": "21.4",
+            "obs": "22.0"
+          },
+          {
+            "name": "CH3CH2NH2",
+            "smiles": "CCN",
+            "calc": "28.6",
+            "obs": "27.7"
+          },
+          {
+            "name": "(CH3)2NH",
+            "smiles": "CNC",
+            "calc": "63",
+            "obs": "65.4"
+          },
+          {
+            "name": "(CH3)3N",
+            "smiles": "CN(C)C",
+            "calc": "64",
+            "obs": "60.9"
+          },
+          {
+            "name": "(CH3CH2)2NOH",
+            "smiles": "CCN(O)CC",
+            "calc": "77",
+            "obs": "101"
+          },
+          {
+            "name": "(CH3)2NCH2CH2OH (DMEA)",
+            "smiles": "CN(C)CCO",
+            "calc": "77",
+            "obs": "80"
+          },
+          {
+            "name": "(CH3)2C(NH2)CH2OH (AMP)",
+            "smiles": "CC(C)(N)CO",
+            "calc": "24.1",
+            "obs": "28"
+          },
+          {
+            "name": "(CH3)2NNO",
+            "smiles": "CN(C)N=O",
+            "calc": "2.9",
+            "obs": "2.53"
+          },
+          {
+            "name": "(CH3)2NNO2",
+            "smiles": "CN(C)[N+](=O)[O-]",
+            "calc": "2.9",
+            "obs": "3.84"
+          },
+          {
+            "name": "H2NNH2",
+            "smiles": "NN",
+            "calc": "40",
+            "obs": "61"
+          },
+          {
+            "name": "CH3NHNH2",
+            "smiles": "CNN",
+            "calc": "81",
+            "obs": "65"
+          }
+        ]
+      },
+      "claims": [
+        {
+          "id": "factor_2",
+          "page": 18,
+          "quote": "again agree to within a factor of 2",
+          "factor": 2
+        }
+      ],
+      "approaches": [
+        "Structure–activity and site-additivity rate estimation"
+      ]
+    },
+    "barnes2016": {
+      "paper": "Rate Coefficients for the Reactions of OH Radicals with a Series of Alkyl-Substituted Amines",
+      "approaches": [
+        "Relative-rate OH kinetic measurement"
+      ],
+      "amines": [
+        "1,2-dimethylpropylamine",
+        "tert-amylamine",
+        "diethylamine",
+        "N,N-dimethylethylamine",
+        "N,N-dimethylpropylamine",
+        "N,N-dimethylisopropylamine",
+        "N,N-diethylmethylamine",
+        "triethylamine"
+      ]
+    },
+    "li2014": {
+      "paper": "High-Temperature Measurements of the Reactions of OH with Ethylamine and Dimethylamine",
+      "approaches": [
+        "OH-consumption kinetic measurement"
+      ],
+      "tables": [
+        {
+          "name": "Table 2 (EA + OH)",
+          "page": 3,
+          "start": "Table 2. Measured Rate Constants for EA",
+          "end": "\u0000",
+          "rows": 16,
+          "A": 11000000.0,
+          "n": 1.93,
+          "x": 1450,
+          "tol": 0.31,
+          "quote": "kEA+OH = 1.10 × 107·T1.93 exp(1450/T)"
+        },
+        {
+          "name": "Table 3 (DMA + OH)",
+          "page": 5,
+          "start": "Table 3. Measured Rate Constants for DMA",
+          "end": "\u0000",
+          "rows": 15,
+          "A": 22600.0,
+          "n": 2.69,
+          "x": 1797,
+          "tol": 0.29,
+          "quote": "kDMA+OH = 2.26 × 104·T2.69 exp(1797/T)"
+        }
+      ],
+      "claims": [
+        {
+          "check": "text: best-fit k1 at 1067 K = Table 2",
+          "page": 3,
+          "quote": "best-ﬁt overall rate constant for reaction R1 of 1.8 × 1013",
+          "value": 18000000000000.0,
+          "table": 18000000000000.0,
+          "tol": 0.03
+        },
+        {
+          "check": "text: best-fit k2 at 1176 K = Table 3 (text gives one digit)",
+          "page": 4,
+          "quote": "best-ﬁt overall rate constant of k2 = 3 × 1013",
+          "value": 30000000000000.0,
+          "table": 32000000000000.0,
+          "tol": 0.17
+        }
+      ]
+    },
+    "onel2015": {
+      "paper": "Branching ratios for the reactions of OH with ethanol amines used in carbon capture and the potential impact on carcinogen formation in the emission plume from a carbon capture plant",
+      "approaches": [
+        "OH-regeneration branching-ratio measurement"
+      ],
+      "stern_volmer": [
+        {
+          "label": "DMEA 298 K, free intercept",
+          "T": 298,
+          "intercept": 0.88,
+          "gradient": 5.31,
+          "yield": 0.77,
+          "tol": 0.015,
+          "numbers": [
+            "0.88",
+            "5.31",
+            "0.77"
+          ]
+        },
+        {
+          "label": "DMEA 298 K, intercept 1",
+          "T": 298,
+          "intercept": 1.0,
+          "gradient": 4.79,
+          "yield": 0.84,
+          "tol": 0.015,
+          "numbers": [
+            "4.79",
+            "0.84"
+          ]
+        },
+        {
+          "label": "TMA 298 K, free intercept",
+          "T": 298,
+          "intercept": 0.79,
+          "gradient": 2.33,
+          "yield": 1.7,
+          "tol": 0.06,
+          "numbers": [
+            "0.79",
+            "2.33",
+            "1.7"
+          ]
+        },
+        {
+          "label": "TMA 298 K, intercept 1",
+          "T": 298,
+          "intercept": 1.0,
+          "gradient": 1.99,
+          "yield": 2.0,
+          "tol": 0.06,
+          "numbers": [
+            "1.99",
+            "2.0"
+          ]
+        },
+        {
+          "label": "DMEA 363 K, free intercept",
+          "T": 363,
+          "intercept": 0.86,
+          "gradient": 2.91,
+          "yield": 1.69,
+          "tol": 0.015,
+          "numbers": [
+            "0.86",
+            "2.91",
+            "1.69"
+          ]
+        },
+        {
+          "label": "DMEA 363 K, intercept 1",
+          "T": 363,
+          "intercept": 1.0,
+          "gradient": 2.32,
+          "yield": 2.11,
+          "tol": 0.015,
+          "numbers": [
+            "2.32",
+            "2.11"
+          ]
+        }
+      ],
+      "branching": [
+        {
+          "check": "MEA: r1a = mean HO2 yield of Table 2",
+          "values": [
+            0.64,
+            0.61,
+            0.62
+          ],
+          "stated": 0.62,
+          "quote": "Our result, r1a = 0.62"
+        },
+        {
+          "check": "MEA: r(N-H) = 1 - r1a",
+          "values": [
+            0.64,
+            0.61,
+            0.62
+          ],
+          "stated": 0.38,
+          "complement": true,
+          "quote": "rN–H(MEA) = 0.38"
+        },
+        {
+          "check": "MMEA: r(N-H) = 1 - mean HO2 yield of Table 2",
+          "values": [
+            0.48,
+            0.45,
+            0.51
+          ],
+          "stated": 0.52,
+          "complement": true,
+          "quote": "For MMEA rN–H = 0.52"
+        }
+      ]
+    },
+    "tian2009": {
+      "paper": "Direct dynamics study on the mechanism and the kinetics of the reaction of CH3NH2 with OH",
+      "approaches": [
+        "Variational transition-state-theory abstraction kinetics"
+      ],
+      "claim": {
+        "factor": 3.07,
+        "quote": "larger than those of ICVT by a factor of 3.07"
+      }
+    }
+  },
+  "approach_status": {
+    "partial": [
+      {
+        "approach": "Peroxy-radical H-migration structure–activity estimation",
+        "paper": "H migration in peroxy radicals under atmospheric conditions",
+        "what": "Tables 2 and 3: k(298 K) from the tabulated A, n, Ea (48 rows, layer 3); the SAR's choice of parameters by substitution pattern is not coded"
+      }
+    ],
+    "formula_only": [
+      {
+        "approach": "Reaction-family mechanism generation",
+        "paper": "Reaction Mechanism Generator: Automatic construction of chemical kinetic mechanisms",
+        "what": "the modified Arrhenius rate-rule form equals kinetics.py (layer 2); RMG itself is not run (needs its database and a conda install)"
+      },
+      {
+        "approach": "Thermal sorbent-degradation testing",
+        "paper": "Experimental and computational study of the thermal degradation of primary amines used in CO2 capture",
+        "what": "the Arrhenius form equals kinetics.py (layer 2); the k(T) data behind Table 2 are only in Fig. 2, so the activation energies cannot be refitted"
+      }
+    ],
+    "not_reproducible": {
+      "needs quantum chemistry or MD on the cluster (ChemTraYzer)": [
+        "Quantum-chemical pathway and transition-state evaluation",
+        "Electronic-structure model-chemistry benchmarking",
+        "Spin-crossover crossing-point search",
+        "Metadynamics free-energy barrier estimation",
+        "Artificial-force-induced pathway search",
+        "Accelerated reactive-MD exploration",
+        "Descriptor-guided potential-energy-surface exploration",
+        "Reduced-dimensional quantum-dynamics kinetics",
+        "Trajectory-based kinetic-parameter extraction",
+        "Graph-enumerated reaction discovery and screening"
+      ],
+      "needs inputs the papers do not print (frequencies, conformers, mechanism files) and extra software (MESMER, Cantera, RMG)": [
+        "Multi-conformer transition-state-theory kinetics",
+        "Pressure-dependent RRKM master-equation kinetics",
+        "Master-equation oxygen-channel competition analysis",
+        "Homogeneous reaction-network kinetic simulation",
+        "Group-additivity thermochemical prediction",
+        "Kinetic group-contribution parameter estimation",
+        "Group-additivity transition-state-theory estimation"
+      ],
+      "no method paper with printed data in this project": [
+        "Property-correlation rate estimation"
+      ],
+      "experimental; the papers give results only in figures, so nothing can be recomputed": [
+        "Accelerated sorbent-degradation testing",
+        "Pulse-radiolysis radical-product probing",
+        "Product-resolved peroxy H-shift kinetic measurement",
+        "Oxidation-product profiling",
+        "Kinetic-isotope-effect mechanistic probing"
+      ],
+      "no numerical result to recompute (methods that propose or organise; checked by layers 1 and 4)": [
+        "Language-model-guided chemical hypothesis search",
+        "Curated radical-step retrieval",
+        "Expert-guided mechanism construction",
+        "Data-driven radical-reaction prediction",
+        "Linked-data reaction and quantum-chemistry integration"
+      ]
+    }
+  }
+}

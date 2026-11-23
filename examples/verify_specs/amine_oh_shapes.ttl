@@ -1,0 +1,78 @@
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix ex:   <http://example.org/paperkg/amine-oh#> .
+
+# Small ontology. Reaction and Evidence are written by verify_reactions.py: the reaction side from the code
+# (RDKit sites, balance check), the evidence side from the cited passages, with deterministic text features
+# (which oxidant a passage names, which site it names, which numbers it contains).
+ex:Reaction rdfs:comment "An elementary reaction proposed by the code (amine_oh_graph.py)." .
+ex:Evidence rdfs:comment "A cited passage: paper, page, sentence and the features read from its text." .
+
+# One shape per rule, so each rule keeps its own severity (SHACL reads the severity from the shape).
+
+# R1: layer 1 must have passed (atoms, charge and spin conserved, SMILES valid)
+ex:R1 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:property [
+        sh:path ex:balanced ; sh:hasValue true ; sh:severity sh:Violation ;
+        sh:message "R1: reaction not balanced in atoms, charge or spin, or a SMILES is invalid" ] .
+
+# R2: a kept reaction needs evidence
+ex:R2 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:severity sh:Violation ;
+    sh:sparql [
+        sh:message "R2: verdict keep without any cited passage" ;
+        sh:select """PREFIX ex: <http://example.org/paperkg/amine-oh#>
+            SELECT $this WHERE { $this ex:verdict "keep" . FILTER NOT EXISTS { $this ex:hasEvidence ?e } }""" ] .
+
+# R3: a kept reaction needs at least one passage about its own oxidant
+ex:R3 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:severity sh:Violation ;
+    sh:sparql [
+        sh:message "R3: verdict keep, but no cited passage is about the reaction's oxidant" ;
+        sh:select """PREFIX ex: <http://example.org/paperkg/amine-oh#>
+            SELECT $this WHERE { $this ex:verdict "keep" ; ex:oxidant ?ox .
+                FILTER NOT EXISTS { $this ex:hasEvidence ?e . ?e ex:aboutOxidant ?ox } }""" ] .
+
+# R4: every cited passage should be about the reaction's oxidant (e.g. not an HO2 paper for an OH reaction)
+ex:R4 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:severity sh:Warning ;
+    sh:sparql [
+        sh:message "R4: a cited passage is about another oxidant: {?other}" ;
+        sh:select """PREFIX ex: <http://example.org/paperkg/amine-oh#>
+            SELECT $this ?other WHERE { $this ex:oxidant ?ox ; ex:hasEvidence ?e .
+                ?e ex:aboutOxidant ?other . FILTER (?other != ?ox)
+                FILTER NOT EXISTS { ?e ex:aboutOxidant ?ox } }""" ] .
+
+# R5: a branching ratio given as a number must be written in a cited passage
+ex:R5 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:severity sh:Violation ;
+    sh:sparql [
+        sh:message "R5: branching ratio {?b} is not written in any cited passage" ;
+        sh:select """PREFIX ex: <http://example.org/paperkg/amine-oh#>
+            SELECT $this ?b WHERE { $this ex:branchingRatio ?b .
+                FILTER NOT EXISTS { $this ex:hasEvidence ?e . ?e ex:containsNumber ?x . FILTER (ABS(?x - ?b) < 1e-9) } }""" ] .
+
+# R6: for a kept reaction, a cited passage must name the same site the code computed
+ex:R6 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:severity sh:Violation ;
+    sh:sparql [
+        sh:message "R6: verdict keep, but no cited passage names the site {?site}" ;
+        sh:select """PREFIX ex: <http://example.org/paperkg/amine-oh#>
+            SELECT $this ?site WHERE { $this ex:verdict "keep" ; ex:siteKind ?site .
+                FILTER NOT EXISTS { $this ex:hasEvidence ?e . ?e ex:namesSite ?site } }""" ] .
+
+# R7: reactions never judged against the literature stay unchecked (information only)
+ex:R7 a sh:NodeShape ;
+    sh:targetClass ex:Reaction ;
+    sh:severity sh:Info ;
+    sh:sparql [
+        sh:message "R7: not judged against the literature (unchecked)" ;
+        sh:select """PREFIX ex: <http://example.org/paperkg/amine-oh#>
+            SELECT $this WHERE { FILTER NOT EXISTS { $this ex:verdict ?v } }""" ] .

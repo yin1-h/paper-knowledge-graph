@@ -1,0 +1,152 @@
+"""More reproductions for layer 5 (see reproduce.py): one paper per approach whose results follow from data the paper
+prints. Every table is parsed from the knowledge-base text (so a value not in the paper is never used); values read
+by hand are listed in verify_specs/amine_oh_kinetics.json with the quote that grounds them.
+
+  barnes2016  relative-rate measurement: k = ratio x k_ref, final k = mean over reference compounds
+  li2014      shock-tube OH decay: the printed fit expressions against the measured k(T) tables
+  onel2015    OH-regeneration branching ratios: Stern-Volmer OH yields, branching ratios from HO2 yields
+  tian2009    VTST direct dynamics: rules every TST table must obey, and the paper's tunnelling claim
+"""
+import math
+import re
+
+
+def _page(lib, title, page) -> str:
+    return " ".join(lib.page_text(title, page))
+
+
+def _section(text: str, start: str, end: str) -> str:
+    i = text.find(start)
+    if i < 0:
+        return ""
+    j = text.find(end, i + len(start))
+    return text[i: j if j > 0 else None]
+
+
+def _check(out, name, ok, detail, grounded=True):
+    out["checks"].append({"check": name, "ok": bool(ok), "grounded": bool(grounded), "detail": detail})
+
+
+def _status(out) -> str:
+    """reproduced: every check holds; inconsistent: something the paper prints does not follow from its own data."""
+    return "reproduced" if all(c["ok"] for c in out["checks"]) else "inconsistent"
+
+
+def _new(s, rid, level, what):
+    return {"id": rid, "paper": s["paper"], "approaches": s["approaches"], "level": level, "what": what, "checks": []}
+
+
+# ---------------------------------------------------------------- Barnes 2016: relative-rate measurement
+
+def barnes2016(lib, s: dict) -> dict:
+    out = _new(s, "barnes2016", "data", "Table 1: rate coefficient = measured ratio x reference rate coefficient; "
+                                        "final value = mean over the two reference compounds")
+    text = _page(lib, s["paper"], 3)
+    kref = {name: float(m) * 10 ** -int(e) / 1e-11
+            for name, m, e in re.findall(r"(ethene|propene|isobutene) \((\d+\.\d+) × 10−(\d+)\)", text)}
+    _check(out, "reference rate coefficients parsed from the text", len(kref) == 3,
+           ", ".join(f"{k} {v:.3g}e-11" for k, v in kref.items()))
+    rows = [(r, float(q), float(k)) for r, q, k in
+            re.findall(r"(ethene|propene|isobutene) (\d+\.\d+) ± \d+\.\d+ (\d+\.\d+) ± \d+\.\d+", text)]
+    _check(out, "Table 1 parsed from the knowledge base", len(rows) == 16, f"{len(rows)} rows (expected 16)")
+    bad = []
+    for ref, ratio, k in rows:
+        calc = ratio * kref[ref]
+        if abs(calc - k) > 0.005 * kref[ref] + 0.005 + 1e-9:     # ratio and k are rounded to 2 decimals
+            bad.append(f"{ref}: {ratio} x {kref[ref]:.3g} = {calc:.2f}, table {k} (implies k_ref {k / ratio:.3g}e-11)")
+    _check(out, "every k_amine = ratio x k_ref (within rounding)", not bad,
+           f"{len(rows) - len(bad)} / {len(rows)} rows" + ("; not: " + "; ".join(bad) if bad else ""))
+    finals = [(int(i), float(v)) for v, _, i in re.findall(r"\((\d+\.\d+) (\d+\.\d+)\) 10 (\d)", text)]
+    off = []
+    for i, v in finals:
+        ks = [k for _, _, k in rows[2 * (i - 1): 2 * i]]
+        if not min(ks) - 0.005 <= v <= max(ks) + 0.005:          # any (weighted) average lies between the two
+            off.append(f"k{i} ({s['amines'][i - 1]}): stated {v}, outside the two values {ks[0]} and {ks[1]}")
+    _check(out, "final k = an average of the two reference experiments (lies between them)", finals and not off,
+           f"{len(finals) - len(off)} / {len(finals)} amines" + ("; not: " + "; ".join(off) if off else ""))
+    out["status"] = _status(out)
+    return out
+
+
+# ---------------------------------------------------------------- Li 2014: shock-tube OH decay
+
+def li2014(lib, s: dict) -> dict:
+    out = _new(s, "li2014", "data", "Tables 2 and 3 (measured k, 901-1368 K) against the paper's fit expressions")
+    for t in s["tables"]:
+        sec = _section(_page(lib, s["paper"], t["page"]), t["start"], t["end"])
+        rows = [(float(T), float(k) * 1e13) for T, _, k in re.findall(r"\b(\d{3,4}) (\d\.\d\d) (\d\.\d\d)\b", sec)]
+        _check(out, f"{t['name']}: parsed from the knowledge base", len(rows) == t["rows"],
+               f"{len(rows)} rows (expected {t['rows']})")
+        dev = [t["A"] * T ** t["n"] * math.exp(t["x"] / T) / k - 1 for T, k in rows]
+        worst = max(dev, key=abs) if dev else 0.0
+        _check(out, f"{t['name']}: printed expression gives back the measured k within the stated 2 sigma",
+               dev and abs(worst) <= t["tol"],
+               f"k = {t['A']:.3g} T^{t['n']} exp({t['x']:g}/T): largest deviation {worst:+.0%} (2 sigma {t['tol']:.0%})",
+               lib.grounded(s["paper"], 0, t["quote"]))
+    for c in s["claims"]:
+        _check(out, c["check"], abs(c["value"] / c["table"] - 1) <= c["tol"],
+               f"text {c['value']:.3g}, table {c['table']:.3g}", lib.grounded(s["paper"], c["page"], c["quote"]))
+    out["status"] = _status(out)
+    return out
+
+
+# ---------------------------------------------------------------- Onel 2015: OH-regeneration branching ratios
+
+def onel2015(lib, s: dict) -> dict:
+    out = _new(s, "onel2015", "data", "Table 1: OH yields at 760 Torr from the Stern-Volmer fits; branching ratios "
+                                      "stated in the text from the HO2 yields of Table 2")
+    text4, text5 = _page(lib, s["paper"], 4), _page(lib, s["paper"], 5)
+    for r in s["stern_volmer"]:
+        M = 101325 / (1.380649e-23 * r["T"]) * 1e-6                  # molecules cm-3 at 760 Torr
+        y = 100 / (r["intercept"] + r["gradient"] * 1e-18 * M)
+        _check(out, f"{r['label']}: OH yield at 760 Torr = 1 / (intercept + gradient [M]) (within rounding or 1.5 %)", abs(y / r["yield"] - 1) <= 0.015 or abs(y - r["yield"]) <= r["tol"],
+               f"1 / ({r['intercept']} + {r['gradient']}e-18 x {M:.3g}) = {y:.2f} %, table {r['yield']} %",
+               all(v in text4 for v in r["numbers"]))
+    for c in s["branching"]:
+        mean = sum(c["values"]) / len(c["values"])
+        val = 1 - mean if c.get("complement") else mean
+        _check(out, c["check"], abs(val - c["stated"]) <= 0.006,
+               f"{'1 - ' if c.get('complement') else ''}mean{tuple(c['values'])} = {val:.3f}, text {c['stated']}",
+               all(f"{x:.2f}" in text5 for x in c["values"]) and lib.grounded(s["paper"], 5, c["quote"]))
+    out["status"] = _status(out)
+    return out
+
+
+# ---------------------------------------------------------------- Tian 2009: VTST direct dynamics
+
+def tian2009(lib, s: dict) -> dict:
+    out = _new(s, "tian2009", "data (theory rules)", "Table III (k_TST, k_ICVT, k_ICVT/SCT, 299-3000 K) and Table IV "
+                                                     "(branching ratios) against rules every TST table must obey")
+    text = _page(lib, s["paper"], 7)
+    num = r"(\d\.\d\d) 10[−-]?(\d{1,2})"        # : minus sign lost in the PDF text
+    t3 = _section(text, "TABLE III", "TABLE IV")
+    rows = []
+    for T, *v in re.findall(rf"\b(\d,\d{{3}}|\d{{3}}(?:\.\d)?) {num} {num} {num}", t3):
+        rows.append((float(T.replace(",", "")), *(float(m) * 10.0 ** -int(e) for m, e in zip(v[0::2], v[1::2]))))
+    _check(out, "Table III parsed from the knowledge base", len(rows) == 23, f"{len(rows)} rows (expected 23)")
+    v1 = [f"{T:g} K" for T, tst, icvt, sct in rows if icvt > tst * 1.005]
+    _check(out, "variational principle: k_ICVT <= k_TST at every T", not v1, "violated at " + ", ".join(v1) if v1 else "holds")
+    v2 = [f"{T:g} K (k_ICVT {icvt:.3g} > k_ICVT/SCT {sct:.3g})" for T, tst, icvt, sct in rows if sct < icvt * 0.995]
+    _check(out, "tunnelling factor >= 1: k_ICVT/SCT >= k_ICVT at every T", not v2,
+           "violated at " + "; ".join(v2) if v2 else "holds")
+    t4 = _section(text, "TABLE IV", "MECHANISM AND KINETICS")
+    br = [(float(T.replace(",", "")), float(a), float(b))
+          for T, a, b in re.findall(r"\b(\d,\d{3}|\d{3}(?:\.\d)?) (0\.\d{3}) (0\.\d{3})", t4)]
+    worst = max((abs(a + b - 1) for _, a, b in br), default=1.0)
+    _check(out, "Table IV: k1/k + k2/k = 1", br and worst <= 0.0015, f"{len(br)} rows, largest |sum - 1| = {worst:.4f}")
+    jumps = [f"{T0:g} -> {T1:g} K: {a0:.3f} -> {a1:.3f}" for (T0, a0, _), (T1, a1, _) in zip(br, br[1:]) if abs(a1 - a0) > 0.1]
+    _check(out, "Table IV: the branching ratio changes smoothly with T (no jump > 0.1 between neighbouring rows)",
+           not jumps, "jumps: " + "; ".join(jumps) if jumps else "smooth")
+    r299 = next((r for r in rows if r[0] == 299), None)
+    if r299:
+        f = r299[3] / r299[2]
+        c = s["claim"]
+        _check(out, "claim: at 299 K k_ICVT/SCT is larger than k_ICVT by a factor of 3.07", abs(f / c["factor"] - 1) <= 0.02,
+               f"Table III gives {r299[3]:.3g} / {r299[2]:.3g} = {f:.2f} for the overall rate constant "
+               f"(the claim may concern one channel, whose k the paper does not tabulate)",
+               lib.grounded(s["paper"], 7, c["quote"]) or lib.grounded(s["paper"], 6, c["quote"]))
+    out["status"] = _status(out)
+    return out
+
+
+RUNNERS = {"barnes2016": barnes2016, "li2014": li2014, "onel2015": onel2015, "tian2009": tian2009}

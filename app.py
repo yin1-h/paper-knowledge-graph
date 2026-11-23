@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 import agent
 import canon
+import checks
 import discover
 import graphrag
 import kb
@@ -456,6 +457,35 @@ def approach_table():
 def approach_nodes():
     """Which graph nodes belong to which approach (colours and filter in the graph)."""
     return segments.approach_nodes()
+
+
+# ---------- Checks (checks.py): evidence sentences, relation rules, reproductions; no LLM ----------
+@app.get("/api/checks")
+def checks_summary():
+    return checks.summary()
+
+
+@app.get("/api/checks/approaches")
+def checks_by_approach():
+    """approach name -> reproductions of its papers' results"""
+    return checks.by_approach()
+
+
+@app.post("/api/checks/run")
+def checks_run():
+    if checks.status["running"]:
+        return {"started": False}
+    threading.Thread(target=checks.run, daemon=True).start()
+    return {"started": True}
+
+
+@app.post("/api/checks/apply-evidence")
+def checks_apply_evidence():
+    """Remove fabricated quotes (relations left without a quote go with them) and mark weak ones."""
+    try:
+        return checks.apply_evidence()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ---------- Atomic layer of a method (atoms.py): steps -> one-line operations, as a hypergraph ----------

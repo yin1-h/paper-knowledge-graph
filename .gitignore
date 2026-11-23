@@ -23,3 +23,6 @@ grounding_cache.json
 benchmarks/runs_before/
 # program log when started in the background
 paperkg_server.log*
+
+# outputs of the examples (they quote passages of the papers)
+examples/out/

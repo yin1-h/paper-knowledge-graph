@@ -507,7 +507,40 @@ After the template is filled and linked (see above), `question.py` clarifies wha
 Known limits: the parts of a compound term are not checked for their meaning (e.g. "degradation" can be linked to
 a biological "catabolic process"); the LLM's judgement of vague terms varies between runs.
 
+## Checks (verification without an LLM)
+
+The **✔ Checks** tab shows deterministic checks of the current project. They run after every processing run
+(`pipeline.finish_when_idle`) and with the **Run checks** button; only **Remove fabricated, mark weak** changes the
+knowledge base (after a confirmation). Results are kept in `<project>/.paperkg/checks/`.
+
+- **Evidence sentences** (`evidence_check.py`): every sentence the LLM quoted must be in the PDF. The match is the
+  share of the quote's content words found in order around its best place in the paper (a page joined with the
+  next; letters instead of words when the PDF glues words together): ≥ 0.7 grounded, 0.5–0.7 weak (kept, shown),
+  < 0.5 fabricated. For new papers, relations and mentions with a fabricated quote are dropped before they reach the
+  graph (`pipeline.ingest`) and listed in the paper's metadata (`dropped_unsupported`). Test on 2,556 quotes: none
+  of the paper's own quotes fabricated; 298 of 300 quotes checked against another paper below 0.5.
+- **Relation rules** (`kg_rules.py`, SHACL shapes in `shapes/kg_claims.ttl`): every relation with its quotes as an
+  RDF claim. K1 the numbers of a result / condition / metric and K2 the chemical formulas of its ends must be written
+  in its quotes (K2 also names look-alike mix-ups such as HO2 for OH); K3 weak quote; K4 the quote names neither end
+  (info); K5 no quote.
+- **Reproduced results** (`examples/verify_reactions.py`, `examples/reproduce*.py`, specs in
+  `examples/verify_specs/`): results of papers recomputed by code from the data the paper prints, one entry per
+  approach of the literature layer, also shown as badges in the 🧭 Approaches tab (✓ reproduced, ⚠ reproduced and
+  the paper contradicts itself, ◐ partly, ƒ formula only, – not reproducible here, with the reason). Every table is
+  parsed from the knowledge-base text; values read from a page image are marked as such.
+- **Generated reactions**: atom, charge and spin balance of the amine + OH reactions of `examples/amine_oh_graph.py`,
+  rules R1–R7 on their literature evidence, formulas of papers against `examples/kinetics.py` (SymPy, pint) and
+  controlled-language facts (`examples/cnl_check.py`: the LLM restates a cited sentence in fixed ACE-style
+  patterns, a grammar parses them, every name and number must be in the original sentence).
+
+The Turtle export also types species nodes as OntoSpecies:Species and level-of-theory method nodes as
+OntoCompChem:LevelOfTheory (`ontology_map.py`); generated reactions and printed Arrhenius expressions are written
+with OntoKin terms to `checks/reactions_ontokin.ttl`.
+
 ## Benchmarks
+
+`benchmarks/retrieval_eval.py` measures the passage retrieval (BGE vectors, BM25, fusion, relevance threshold) on
+QASPER and SciFact without an LLM; results of 2026-11-22 in `benchmarks/RESULTS_2026-11-22.md`.
 
 `benchmarks/litsearch_eval.py` measures paper finding on [LitSearch](https://huggingface.co/datasets/princeton-nlp/LitSearch)
 (597 literature-search questions on ACL / ICLR papers, each with the paper(s) that answer it). The program searches

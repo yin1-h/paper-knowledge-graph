@@ -13,12 +13,15 @@ mentions use the SPAR ontologies (http://www.sparontologies.net):
   C4O    per citation a biro:BibliographicReference with c4o:hasInTextCitationFrequency and c4o:InTextReferencePointer
          nodes whose c4o:hasContext is the citing sentence (in its paragraph and section, if found); the global
          citation count of a paper as a c4o:GlobalCitationCount
+Chemistry (ontology_map.py): species nodes are also OntoSpecies:Species, level-of-theory method nodes also
+OntoCompChem:LevelOfTheory (The World Avatar ontologies)
 """
 import json
 import urllib.parse
 
 import citations
 import kb
+import ontology_map
 
 PREFIXES = """@prefix kg: <https://paperkg.local/schema#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
@@ -110,12 +113,13 @@ def export_turtle(project: str) -> str:
         mentions = conn.execute("SELECT rowid, ref, paper_id, quote, loc_json FROM mentions").fetchall()
     kinds = {n["id"]: n["type"] for n in graph["nodes"]}
     notes = {n["id"]: n.get("ref_notes") for n in graph["nodes"] if n.get("ref_notes")}
-    out = [PREFIXES]
+    out = [PREFIXES + ontology_map.PREFIXES]
     sources = set()
 
     # Entities; papers with their FaBiO type and global citation count (C4O)
     for n in graph["nodes"]:
         types = [f"kg:{n['type'].capitalize()}"] + ([ENTITY_FABIO[n["type"]]] if n["type"] in ENTITY_FABIO else [])
+        types += ontology_map.extra_types(n)   # OntoSpecies / OntoCompChem types for species and levels of theory
         row = papers.get(n["id"])
         meta = json.loads(row["metadata_json"]) if row else {}
         if meta.get("fabio_type"):
