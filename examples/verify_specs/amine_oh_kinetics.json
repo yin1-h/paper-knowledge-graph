@@ -593,19 +593,83 @@
       {
         "approach": "Peroxy-radical H-migration structure–activity estimation",
         "paper": "H migration in peroxy radicals under atmospheric conditions",
-        "what": "Tables 2 and 3: k(298 K) from the tabulated A, n, Ea (48 rows, layer 3); the SAR's choice of parameters by substitution pattern is not coded"
+        "what": "Tables 2 and 3: k(298 K) from the tabulated A, n, Ea (48 rows, layer 3); the SAR's choice of parameters by substitution pattern is not coded",
+        "checks": [
+          [
+            "Tables 2 and 3: k(298 K) recomputed from the tabulated A, n, Ea; 48 rows within 10 % (largest 3.0 %)",
+            true
+          ],
+          [
+            "the rate expression of the tables equals kinetics.modified_arrhenius_K (SymPy), units consistent (pint)",
+            true
+          ],
+          [
+            "the SAR's choice of parameters by substitution pattern is not coded",
+            false
+          ]
+        ],
+        "evidence": [
+          {
+            "page": 9,
+            "quote": "Table 2. Rate coefﬁcients for allylic H migration in peroxy radicals"
+          },
+          {
+            "page": 10,
+            "quote": "Table 3. Rate coefﬁcients for allylic H migration in peroxy radicals"
+          },
+          {
+            "page": 9,
+            "quote": "k(200–450 K) = A × (T /K)n × exp(−Ea/T )"
+          }
+        ]
       }
     ],
     "formula_only": [
       {
         "approach": "Reaction-family mechanism generation",
         "paper": "Reaction Mechanism Generator: Automatic construction of chemical kinetic mechanisms",
-        "what": "the modified Arrhenius rate-rule form equals kinetics.py (layer 2); RMG itself is not run (needs its database and a conda install)"
+        "what": "the modified Arrhenius rate-rule form equals kinetics.py (layer 2); RMG itself is not run (needs its database and a conda install)",
+        "checks": [
+          [
+            "the rate-rule form k(T) = A (T/1 K)^n exp(-Ea/RT) equals kinetics.modified_arrhenius (SymPy), units consistent (pint)",
+            true
+          ],
+          [
+            "RMG itself is not run (needs its database and a conda install)",
+            false
+          ]
+        ],
+        "evidence": [
+          {
+            "page": 4,
+            "quote": "k(T) = A  T 1 K n exp  − Ea RT  (3)"
+          }
+        ]
       },
       {
         "approach": "Thermal sorbent-degradation testing",
         "paper": "Experimental and computational study of the thermal degradation of primary amines used in CO2 capture",
-        "what": "the Arrhenius form equals kinetics.py (layer 2); the k(T) data behind Table 2 are only in Fig. 2, so the activation energies cannot be refitted"
+        "what": "the Arrhenius form equals kinetics.py (layer 2); the k(T) data behind Table 2 are only in Fig. 2, so the activation energies cannot be refitted",
+        "checks": [
+          [
+            "the Arrhenius form k = A exp(-Ea/RT) equals kinetics.modified_arrhenius with n = 0 (SymPy), units consistent (pint)",
+            true
+          ],
+          [
+            "activation energies of Table 2 not refitted: the k(T) data are only in Fig. 2",
+            false
+          ]
+        ],
+        "evidence": [
+          {
+            "page": 2,
+            "quote": "k = Ae−Ea RT (2)"
+          },
+          {
+            "page": 3,
+            "quote": "Thermal degradation activation energy of five tested amines"
+          }
+        ]
       }
     ],
     "not_reproducible": {

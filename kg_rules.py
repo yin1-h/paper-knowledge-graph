@@ -16,7 +16,7 @@ listed with the reason in the "Checks" tab. Results: <project>/.paperkg/checks/k
 """
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import kb
@@ -167,6 +167,7 @@ def run(progress=None) -> dict:
         if issues.get(i):
             out_rows.append({k: c[k] for k in ("source", "target", "relation", "paper_id", "paper", "source_label",
                                                 "target_label")} | {"quote": c["quotes"][0][0] if c["quotes"] else "",
+                                                                     "page": c["quotes"][0][1].get("page", 0) if c["quotes"] else None,
                                                                      "issues": _detail(issues[i], f)})
     by_rule = defaultdict(int)
     for r in out_rows:
@@ -176,7 +177,7 @@ def run(progress=None) -> dict:
            "violations": sum(any(x["severity"] == "Violation" for x in r["issues"]) for r in out_rows),
            "warnings": sum(any(x["severity"] == "Warning" for x in r["issues"]) and
                            not any(x["severity"] == "Violation" for x in r["issues"]) for r in out_rows),
-           "rows": out_rows}
+           "rows": out_rows, "claims_by_paper": dict(Counter(c["paper_id"] for c, _ in rows))}
     path = checks_dir() / "kg_rules.json"
     path.write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
     return res

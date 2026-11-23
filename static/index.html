@@ -1971,13 +1971,68 @@ async function renderApproaches() {
     mark(td);
     sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)}</div><div style="font-size:12px">${esc(a.description)}</div>
       <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div>
-      ${(() => { const r = approachRepro(a.name, rep); if (!r) return "";
-        return `<div style="margin-top:6px"><div class="k" style="font-size:12px">Reproduction by code${reproBadge(r.status)}</div>` +
-          (r.items.length ? r.items.map(reproBlock).join("") : `<div style="font-size:12px;color:var(--muted)">${esc(r.reason || "")}</div>`) + "</div>"; })()}`;
+      <div class="apValid" style="margin-top:8px;font-size:12px;color:var(--muted)">Loading the validations…</div>`;
     bindNodes(sel);
+    renderValidations(a.name, sel.querySelector(".apValid"));
   });
 }
 
+
+// ---------- Validations of one approach, with evidence (checks.approach_validations) ----------
+// Every item of evidence opens the PDF at its page with the quoted sentence highlighted.
+function openEvidence(e) {
+  if (!e.file_hash) return;
+  pdf.mentions = [{ file_hash: e.file_hash, title: e.paper, quote: e.quote || "", loc: e.loc || { page: e.page || 0, approx: true, paragraph: [], sentence: [] } }];
+  showMention(0);
+}
+const evChip = (e, k) => `<div style="margin:1px 0 1px 14px">
+  <a href="#" class="evLink" data-k="${k}" title="Open the PDF at this page${e.loc && !e.loc.approx ? " with the sentence highlighted" : ""}">📄 ${esc((e.paper || "").slice(0, 60))}${(e.paper || "").length > 60 ? "…" : ""}, p. ${(e.loc ? e.loc.page : e.page || 0) + 1}</a>
+  ${e.quote ? `<span style="color:var(--muted)">“${esc(e.quote.slice(0, 140))}${e.quote.length > 140 ? "…" : ""}”</span>` : ""}
+  ${e.source === "page image" ? '<span class="badge" style="background:#fef3c7" title="Not in the PDF text layer: read by hand from the page image">page image</span>' : ""}
+  ${e.note ? `<span style="color:var(--muted)">· ${esc(e.note)}</span>` : ""}</div>`;
+
+async function renderValidations(name, el) {
+  let v;
+  try {
+    const r = await fetch("/api/checks/approach?name=" + encodeURIComponent(name));
+    if (!r.ok) throw new Error((await r.json()).detail);
+    v = await r.json();
+  } catch (e) { el.textContent = "Validations not loaded: " + errText(e); return; }
+  const evs = [];   // every evidence item, in the order of the chips
+  const chips = list => (list || []).map(e => { evs.push(e); return evChip(e, evs.length - 1); }).join("");
+  const rp = v.reproduction, ev = v.evidence, ru = v.rules;
+  const reproStatus = approachRepro(name, { items: rp.items, not_reproducible: rp.not_reproducible ? [{ approach: name, reason: rp.not_reproducible }] : [] });
+  const nChecks = rp.items.reduce((n, r) => n + r.checks.length, 0), nOk = rp.items.reduce((n, r) => n + r.checks.filter(c => c.ok).length, 0);
+  const cell = "padding:3px 6px;border-top:1px solid var(--line, #eee);vertical-align:top";
+  const reproRes = reproStatus ? `${reproBadge(reproStatus.status)} ${esc(reproStatus.status === "inconsistent" ? "reproduced, paper inconsistent" : reproStatus.status)}` +
+    (rp.items.length ? ` · ${nOk} / ${nChecks} checks hold` : ` · ${esc(rp.not_reproducible || "")}`) : "not assessed";
+  const evRes = ev.quotes ? `${ev.quotes - ev.weak - ev.fabricated} / ${ev.quotes} quotes of ${ev.papers} paper(s) grounded` +
+    (ev.weak ? `, <b style="color:#b45309">${ev.weak} weak</b>` : "") + (ev.fabricated ? `, <b style="color:#b91c1c">${ev.fabricated} fabricated</b>` : "") : "not checked yet";
+  const ruRes = ru.relations ? `${ru.relations} relations of its papers: ` + (ru.violations || ru.warnings ?
+    `${ru.violations ? `<b style="color:#b91c1c">${ru.violations} violation(s)</b>` : "0 violations"}, ${ru.warnings} warning(s)` : "all rules hold") : "not checked yet";
+  const reproDetail = rp.items.map(r => `<div style="margin:6px 0 2px">${reproBadge(r.status)} <b>${esc(r.paper)}</b>
+      <span style="color:var(--muted)">(${esc(r.level)} level) ${esc(r.what)}</span></div>` +
+    r.checks.map(c => `<div style="margin:3px 0 0 8px"><span style="color:${c.ok ? "#15803d" : "#b91c1c"};font-weight:700">${c.ok ? "✓" : "✗"}</span>
+      ${esc(c.check)}${c.detail ? `: <span style="color:var(--muted)">${esc(c.detail)}</span>` : ""}
+      ${c.grounded === false ? '<span class="badge" style="background:#fee2e2">quote not in KB</span>' : ""}</div>${chips(c.evidence)}`).join("")).join("");
+  const evDetail = ev.flagged.map(b => `<div style="margin:3px 0 0 8px"><b style="color:${b.grade === "fabricated" ? "#b91c1c" : "#b45309"}">${b.grade}</b>
+      match ${b.match} · ${esc(b.kind)}</div>${chips([b])}`).join("");
+  const ruDetail = ru.rows.map(r => `<div style="margin:3px 0 0 8px">${r.issues.map(i => `<b style="color:${i.severity === "Violation" ? "#b91c1c" : "#b45309"}">${esc(i.rule)}</b>
+      ${i.value ? esc(i.value) : ""}`).join("; ")} — ${esc(r.source_label)} —${esc(r.relation)}→ ${esc(r.target_label)}</div>${chips([r])}`).join("");
+  el.style.color = "";
+  el.innerHTML = `<div class="k" style="font-size:12px">Validations (deterministic, no LLM)</div>
+    <table style="font-size:12px;border-collapse:collapse;width:100%;margin-top:2px">
+      <tr><th style="text-align:left;padding:3px 6px">validation</th><th style="text-align:left;padding:3px 6px">result</th></tr>
+      <tr><td style="${cell}">Reproduction of paper results by code</td><td style="${cell}">${reproRes}</td></tr>
+      <tr><td style="${cell}">Evidence sentences in the PDFs</td><td style="${cell}">${evRes}</td></tr>
+      <tr><td style="${cell}">Relation rules K1–K5</td><td style="${cell}">${ruRes}</td></tr>
+    </table>
+    ${rp.items.length ? `<details open style="margin-top:6px"><summary><b>Reproduction</b>: every check with the place in the paper it reads</summary>${reproDetail}</details>` : ""}
+    ${ev.flagged.length ? `<details style="margin-top:6px"><summary><b>Evidence sentences</b>: the ${ev.flagged.length} quote(s) not fully found in the PDF</summary>${evDetail}</details>` : ""}
+    ${ru.rows.length ? `<details style="margin-top:6px"><summary><b>Relation rules</b>: ${ru.rows.length} relation(s) with a violation or warning</summary>${ruDetail}</details>` : ""}
+    <div style="color:var(--muted);font-size:11px;margin-top:4px">Papers of this approach: ${v.papers.length}. Checked ${esc(ev.at || "")}; reproductions ${esc(rp.at || "-")}. 📄 opens the PDF at the page with the sentence highlighted.</div>`;
+  el.querySelectorAll(".evLink").forEach(x => x.onclick = e => { e.preventDefault(); openEvidence(evs[+x.dataset.k]); });
+}
 // ---------- Checks: evidence sentences, relation rules, reproductions (checks.py; no LLM) ----------
 const REPRO_BADGE = {
   "reproduced": ["✓", "#15803d", "#dcfce7", "Reproduced: the code recomputes the paper's results from its printed data"],

@@ -42,8 +42,32 @@ def galano(lib, s: dict) -> dict:
     tol = s["tol"]
     out = {"paper": s["paper"], "what": s["what"], "checks": []}
 
+    T3 = {"paper": s["paper"], "page": s["table3_page"], "quote": "Calculated Overall Rate Coefficients", "source": "text"}
+    T4 = {"paper": s["paper"], "page": s["table4_page"], "quote": "Calculated Branching Ratios", "source": "text"}
+    EA = {"paper": s["paper"], "page": s["text_page"], "quote": s["Ea_text"]["quote"], "source": "text"}
+    EQ = {e["amine"]: {"paper": s["paper"], "page": s["text_page"], "quote": e["quote"], "source": "text"}
+          for e in s["equations"]}
+    CL = {c["id"]: {"paper": s["paper"], "page": s["table3_page"], "quote": c["quote"], "source": "text"}
+          for c in s["claims"]}
+
+    def evidence(name):
+        if name.startswith("Table 3"):
+            return [T3]
+        if name.startswith("Table 4"):
+            return [T4]
+        if "Ea refitted" in name:
+            return [T3, EA]
+        if "printed" in name:
+            return [T3, EQ[name.split(":")[0]]]
+        if "order of magnitude" in name:
+            return [T3, CL["order_of_magnitude"]]
+        if "one-third" in name:
+            return [T3, CL["MA_one_third"]]
+        return []
+
     def check(name, ok, detail, grounded=True):
-        out["checks"].append({"check": name, "ok": bool(ok), "grounded": grounded, "detail": detail})
+        out["checks"].append({"check": name, "ok": bool(ok), "grounded": grounded, "detail": detail,
+                              "evidence": evidence(name)})
 
     # Table 3: T, k(MA), k(EA), k(DMA); then two rows of experimental values
     t3 = _section(page3, "Table 3.", "a MA )")
@@ -129,15 +153,24 @@ def atkinson(lib, s: dict, runs: dict) -> dict:
                               "paper_obs": r["obs"], "reproduced": _rounds_to(k, r["calc"]),
                               "numbers_in_text": r["calc"] in tokens and r["obs"] in tokens})
     rep = sum(x["reproduced"] for x in out["table7"])
+    pev = [{"paper": s["paper"], "page": p["page"], "quote": p["quote"] or "",
+            "source": "text" if x["source"] == "text" else "page image",
+            "note": f"{p['name']} = {p['value']}" + (f" (read from {p['image_page']})" if x["source"] != "text" else "")}
+           for p, x in zip(s["params"], out["params"])]
+    t7 = [{"paper": s["paper"], "page": s["table7"]["page"], "quote": "Comparison of experimental and calculated",
+           "source": "page image", "note": "compound names are not in the text layer; " + s["table7"]["image_page"]}]
+    cl = [{"paper": s["paper"], "page": c["page"], "quote": c["quote"], "source": "text"} for c in s["claims"]]
     out["checks"].append({"check": "code parameters = paper parameters", "ok": all(p["same"] for p in out["params"]),
-                          "detail": ", ".join(f"{p['name']} ({p['source']})" for p in out["params"])})
+                          "detail": ", ".join(f"{p['name']} ({p['source']})" for p in out["params"]), "evidence": pev})
     out["checks"].append({"check": "Table VII 'Calculated' reproduced to the printed digits",
-                          "ok": rep == len(out["table7"]), "detail": f"{rep} / {len(out['table7'])} compounds"})
+                          "ok": rep == len(out["table7"]), "detail": f"{rep} / {len(out['table7'])} compounds",
+                          "evidence": t7})
     f = s["claims"][0]["factor"]
     worst = max(max(float(x["paper_obs"]) / x["code"], x["code"] / float(x["paper_obs"])) for x in out["table7"])
     out["checks"].append({"check": f"claim: calculated and observed agree within a factor of {f}",
                           "ok": worst <= f, "detail": f"largest factor {worst:.2f}",
-                          "grounded": lib.grounded(s["paper"], s["claims"][0]["page"], s["claims"][0]["quote"])})
+                          "grounded": lib.grounded(s["paper"], s["claims"][0]["page"], s["claims"][0]["quote"]),
+                          "evidence": t7 + cl})
 
     # application: SAR branching ratios for the sites of the amine_oh_graph runs (not a check)
     app = []
@@ -186,12 +219,15 @@ def items(res: dict, spec: dict) -> dict:
         out.append({"id": key, "paper": x["paper"], "approaches": r[key]["approaches"], "level": level,
                     "what": x["what"], "status": status, "checks": checks, **extra})
     st = spec["approach_status"]
+    def checks_of(p):
+        ev = [dict(e, paper=p["paper"], source="text") for e in p.get("evidence", [])]
+        return [{"check": c, "ok": ok, "grounded": True, "detail": "", "evidence": ev} for c, ok in p.get("checks", [])]
     for p in st["partial"]:
         out.append({"id": "partial:" + p["approach"], "paper": p["paper"], "approaches": [p["approach"]],
-                    "level": "data", "what": p["what"], "status": "partial", "checks": []})
+                    "level": "data", "what": p["what"], "status": "partial", "checks": checks_of(p)})
     for p in st["formula_only"]:
         out.append({"id": "formula:" + p["approach"], "paper": p["paper"], "approaches": [p["approach"]],
-                    "level": "formula", "what": p["what"], "status": "formula only", "checks": []})
+                    "level": "formula", "what": p["what"], "status": "formula only", "checks": checks_of(p)})
     not_rep = [{"approach": a, "reason": why} for why, names in st["not_reproducible"].items() for a in names]
     return {"items": out, "not_reproducible": not_rep}
 

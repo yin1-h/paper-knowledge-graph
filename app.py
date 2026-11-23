@@ -471,6 +471,15 @@ def checks_by_approach():
     return checks.by_approach()
 
 
+@app.get("/api/checks/approach")
+def checks_approach(name: str):
+    """Every validation one approach went through, with its evidence (paper, page, quote, highlight position)."""
+    try:
+        return checks.approach_validations(name)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
 @app.post("/api/checks/run")
 def checks_run():
     if checks.status["running"]:

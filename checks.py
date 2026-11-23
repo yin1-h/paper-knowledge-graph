@@ -69,6 +69,75 @@ def summary() -> dict:
             "reproductions": _read("reproductions.json"), "reactions": _read("reactions.json")}
 
 
+def _locate(items: list):
+    """Add file_hash, title and the highlight position (locate.py) to evidence items {paper | paper_id, page, quote}."""
+    import kb
+    import locate
+    with kb._connect() as conn:
+        rows = conn.execute("SELECT p.id, p.title, p.file_hash, f.path FROM papers p JOIN files f ON f.hash = p.file_hash").fetchall()
+    by_title = {r["title"]: r for r in rows}
+    by_id = {r["id"]: r for r in rows}
+    for e in items:
+        r = by_id.get(e.get("paper_id")) or by_title.get(e.get("paper"))
+        if not r:
+            continue
+        e.update(file_hash=r["file_hash"], paper=r["title"], paper_id=r["id"])
+        page = e.get("page") or 0
+        loc = None
+        if e.get("quote"):
+            try:
+                loc = locate.index_for(r["path"]).locate(e["quote"], page + 1)
+            except Exception:
+                loc = None
+        e["loc"] = loc or {"page": page, "approx": True, "paragraph": [], "sentence": []}
+
+
+def approach_validations(name: str) -> dict:
+    """Every validation the approach went through, each with its evidence in the papers (for the Approaches tab):
+    reproduction of its papers' results, the evidence-sentence check and the relation rules of its papers."""
+    import segments
+    m = segments.matrix()
+    a = next((x for x in m["approaches"] if x["name"] == name), None)
+    if a is None:
+        raise ValueError(f"No approach {name!r}")
+    papers = {}
+    for role, ps in a["papers"].items():
+        for p in ps:
+            papers.setdefault(p["id"], {"id": p["id"], "title": p["title"], "roles": []})["roles"].append(role)
+    nodes = {n for n, apps in segments.approach_nodes()["nodes"].items() if name in apps}
+    out = {"approach": name, "papers": list(papers.values())}
+
+    # 1. reproduction by code
+    rep = _read("reproductions.json") or {}
+    items = [r for r in rep.get("items", []) if name in r.get("approaches", [])]
+    nr = next((x for x in rep.get("not_reproducible", []) if x["approach"] == name), None)
+    ev = [e for r in items for c in r["checks"] for e in c.get("evidence", [])]
+    _locate(ev)
+    out["reproduction"] = {"items": items, "not_reproducible": nr["reason"] if nr else None, "at": rep.get("at")}
+
+    # 2. evidence sentences of its papers
+    evj = _read("evidence.json") or {"papers": []}
+    mine = [p for p in evj["papers"] if p["paper_id"] in papers]
+    flagged = [dict(b, paper_id=p["paper_id"], page=b["page"] - 1) for p in mine for b in p.get("items", [])]
+    _locate(flagged)
+    out["evidence"] = {"papers": len(mine), "quotes": sum(p.get("quotes", 0) for p in mine),
+                       "weak": sum(b["grade"] == "weak" for b in flagged),
+                       "fabricated": sum(b["grade"] == "fabricated" for b in flagged), "flagged": flagged,
+                       "at": evj.get("at")}
+
+    # 3. relation rules: relations of its papers that touch one of its nodes
+    kg = _read("kg_rules.json") or {"rows": [], "claims_by_paper": {}}
+    rows = [r for r in kg["rows"] if r["paper_id"] in papers and (r["source"] in nodes or r["target"] in nodes or not nodes)]
+    rows = [dict(r, issues=[i for i in r["issues"] if i["severity"] != "Info"]) for r in rows]
+    rows = [r for r in rows if r["issues"]]
+    _locate(rows)
+    out["rules"] = {"relations": sum(kg.get("claims_by_paper", {}).get(pid, 0) for pid in papers),
+                    "violations": sum(any(i["severity"] == "Violation" for i in r["issues"]) for r in rows),
+                    "warnings": sum(all(i["severity"] == "Warning" for i in r["issues"]) for r in rows),
+                    "rows": rows, "at": kg.get("at")}
+    return out
+
+
 def by_approach() -> dict:
     """approach name -> its reproductions (for the Approaches tab)."""
     rep = _read("reproductions.json") or {}

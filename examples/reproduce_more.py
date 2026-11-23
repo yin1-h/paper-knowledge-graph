@@ -23,8 +23,14 @@ def _section(text: str, start: str, end: str) -> str:
     return text[i: j if j > 0 else None]
 
 
+def _ev(out, prefix, page, quote, source="text"):
+    """Where a check reads the paper: checks whose name starts with `prefix` get this evidence (page 0-based)."""
+    out["_ev"].append((prefix, {"paper": out["paper"], "page": page, "quote": quote, "source": source}))
+
+
 def _check(out, name, ok, detail, grounded=True):
-    out["checks"].append({"check": name, "ok": bool(ok), "grounded": bool(grounded), "detail": detail})
+    ev = [e for pre, e in out["_ev"] if name.startswith(pre)]
+    out["checks"].append({"check": name, "ok": bool(ok), "grounded": bool(grounded), "detail": detail, "evidence": ev})
 
 
 def _status(out) -> str:
@@ -33,7 +39,8 @@ def _status(out) -> str:
 
 
 def _new(s, rid, level, what):
-    return {"id": rid, "paper": s["paper"], "approaches": s["approaches"], "level": level, "what": what, "checks": []}
+    return {"id": rid, "paper": s["paper"], "approaches": s["approaches"], "level": level, "what": what, "checks": [],
+            "_ev": []}
 
 
 # ---------------------------------------------------------------- Barnes 2016: relative-rate measurement
@@ -41,6 +48,10 @@ def _new(s, rid, level, what):
 def barnes2016(lib, s: dict) -> dict:
     out = _new(s, "barnes2016", "data", "Table 1: rate coefficient = measured ratio x reference rate coefficient; "
                                         "final value = mean over the two reference compounds")
+    _ev(out, "reference rate", 3, "propene (2.9 × 10−11)")
+    for pre in ("Table 1", "every k_amine", "final k"):
+        _ev(out, pre, 3, "Rate Coeﬃcient Ratios, kamine/kref, and the Derived Rate Coeﬃcients")
+    _ev(out, "final k", 3, "The following ﬁnal rate coeﬃcients at 298 K")
     text = _page(lib, s["paper"], 3)
     kref = {name: float(m) * 10 ** -int(e) / 1e-11
             for name, m, e in re.findall(r"(ethene|propene|isobutene) \((\d+\.\d+) × 10−(\d+)\)", text)}
@@ -65,6 +76,7 @@ def barnes2016(lib, s: dict) -> dict:
     _check(out, "final k = an average of the two reference experiments (lies between them)", finals and not off,
            f"{len(finals) - len(off)} / {len(finals)} amines" + ("; not: " + "; ".join(off) if off else ""))
     out["status"] = _status(out)
+    out.pop("_ev")
     return out
 
 
@@ -72,6 +84,11 @@ def barnes2016(lib, s: dict) -> dict:
 
 def li2014(lib, s: dict) -> dict:
     out = _new(s, "li2014", "data", "Tables 2 and 3 (measured k, 901-1368 K) against the paper's fit expressions")
+    for t in s["tables"]:
+        _ev(out, t["name"], t["page"], t["start"])
+        _ev(out, t["name"] + ": printed", 0, t["quote"])
+    for c in s["claims"]:
+        _ev(out, c["check"], c["page"], c["quote"])
     for t in s["tables"]:
         sec = _section(_page(lib, s["paper"], t["page"]), t["start"], t["end"])
         rows = [(float(T), float(k) * 1e13) for T, _, k in re.findall(r"\b(\d{3,4}) (\d\.\d\d) (\d\.\d\d)\b", sec)]
@@ -87,6 +104,7 @@ def li2014(lib, s: dict) -> dict:
         _check(out, c["check"], abs(c["value"] / c["table"] - 1) <= c["tol"],
                f"text {c['value']:.3g}, table {c['table']:.3g}", lib.grounded(s["paper"], c["page"], c["quote"]))
     out["status"] = _status(out)
+    out.pop("_ev")
     return out
 
 
@@ -95,6 +113,11 @@ def li2014(lib, s: dict) -> dict:
 def onel2015(lib, s: dict) -> dict:
     out = _new(s, "onel2015", "data", "Table 1: OH yields at 760 Torr from the Stern-Volmer fits; branching ratios "
                                       "stated in the text from the HO2 yields of Table 2")
+    for r in s["stern_volmer"]:
+        _ev(out, r["label"], 4, "Stern–Volmer parameters and the atmospheric pressure OH yields")
+    for c in s["branching"]:
+        _ev(out, c["check"], 5, "Yields of HO2/DO2 and branching ratio for abstraction")
+        _ev(out, c["check"], 5, c["quote"])
     text4, text5 = _page(lib, s["paper"], 4), _page(lib, s["paper"], 5)
     for r in s["stern_volmer"]:
         M = 101325 / (1.380649e-23 * r["T"]) * 1e-6                  # molecules cm-3 at 760 Torr
@@ -109,6 +132,7 @@ def onel2015(lib, s: dict) -> dict:
                f"{'1 - ' if c.get('complement') else ''}mean{tuple(c['values'])} = {val:.3f}, text {c['stated']}",
                all(f"{x:.2f}" in text5 for x in c["values"]) and lib.grounded(s["paper"], 5, c["quote"]))
     out["status"] = _status(out)
+    out.pop("_ev")
     return out
 
 
@@ -117,6 +141,10 @@ def onel2015(lib, s: dict) -> dict:
 def tian2009(lib, s: dict) -> dict:
     out = _new(s, "tian2009", "data (theory rules)", "Table III (k_TST, k_ICVT, k_ICVT/SCT, 299-3000 K) and Table IV "
                                                      "(branching ratios) against rules every TST table must obey")
+    for pre in ("Table III", "variational", "tunnelling", "claim"):
+        _ev(out, pre, 7, "Calculated overall rate constants")
+    _ev(out, "Table IV", 7, "Calculated branching ratios within the temperature range")
+    _ev(out, "claim", 7, s["claim"]["quote"])
     text = _page(lib, s["paper"], 7)
     num = r"(\d\.\d\d) 10[−-]?(\d{1,2})"        # : minus sign lost in the PDF text
     t3 = _section(text, "TABLE III", "TABLE IV")
@@ -146,6 +174,7 @@ def tian2009(lib, s: dict) -> dict:
                f"(the claim may concern one channel, whose k the paper does not tabulate)",
                lib.grounded(s["paper"], 7, c["quote"]) or lib.grounded(s["paper"], 6, c["quote"]))
     out["status"] = _status(out)
+    out.pop("_ev")
     return out
 
 

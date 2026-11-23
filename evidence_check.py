@@ -165,7 +165,8 @@ def audit(progress=None) -> dict:
                     items.append({"rowid": m["rowid"], "ref": m["ref"], "kind": "relation" if "|" in m["ref"] else "mention",
                                   "grade": g, "quote": m["quote"], "match": round(score, 2),
                                   "page": (loc.get("page") or 0) + 1})
-            out["papers"].append({"paper_id": p["id"], "title": p["title"], "items": items})
+            n = conn.execute("SELECT COUNT(*) FROM mentions WHERE paper_id=?", (p["id"],)).fetchone()[0]
+            out["papers"].append({"paper_id": p["id"], "title": p["title"], "quotes": n, "items": items})
     return out
 
 
