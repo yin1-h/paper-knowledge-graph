@@ -513,7 +513,8 @@ The box at the top of the **📥 To download** tab switches it on or off (`autod
 `autodownload.json`). Once a day (from the set hour, while the program runs) it downloads up to *n* papers of that
 list for the current project, best first, but only while at most *m* papers wait for processing and the LLM quota is
 not used up, and queues them for processing. Open-access PDFs only (the paper's links, Unpaywall, Semantic Scholar,
-arXiv, ACL Anthology, OpenAlex, CORE), kept only when the title is on its first pages; a paper without a free PDF
+arXiv, ACL Anthology, OpenAlex, CORE; with ELSEVIER_API_KEY / WILEY_TDM_TOKEN in `.env` first the publisher's TDM API for
+papers the university licenses), kept only when the title is on its first pages; a paper without a free PDF
 goes on the download list and into the project's Zotero collection. A paper is tried once. No site's login or robot
 protection is bypassed. History per project in `<project>/.paperkg/autodownload.json` (shown in the box).
 

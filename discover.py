@@ -16,8 +16,11 @@ title + abstract. Each result says whether a free PDF is known and whether it lo
   - recent paper in a leading journal (its citations cannot show importance yet)
 Important papers without a free PDF are the ones to download by hand (e.g. with the university's access).
 
-Download: tries every known open-access PDF (publisher, repository, arXiv, Semantic Scholar; Unpaywall when
-UNPAYWALL_EMAIL is set in .env) and keeps the first response that really is a PDF. Files go to
+Download: first the publishers' text-and-data-mining APIs for subscribed papers, when their keys are in .env
+(Elsevier: ELSEVIER_API_KEY, optional ELSEVIER_INSTTOKEN, else from the university network or VPN; Wiley:
+WILEY_TDM_TOKEN; only papers the university licenses, for research use, see the publishers' TDM terms); then every
+known open-access PDF (publisher, repository, arXiv, Semantic Scholar; Unpaywall when UNPAYWALL_EMAIL is set in
+.env) and keeps the first response that really is a PDF of this paper. Files go to
 <project folder>/downloaded/; papers that cannot be downloaded are put on the "download manually" list
 (manual_downloads table), which forgets a paper as soon as it is in the knowledge base.
 """
@@ -842,8 +845,62 @@ def _fetch_pdf(url, title):
     return r.content if metadata.verified(title, {"front": front, "title_guess": ""}) else None
 
 
+# Publisher text-and-data-mining APIs (subscribed full text; keys in .env). DOI prefixes of each publisher.
+TDM = {
+    "elsevier": {"prefixes": ("10.1016/",), "pace": 0.2,
+                 "url": "https://api.elsevier.com/content/article/doi/{doi}",
+                 "headers": lambda: {"X-ELS-APIKey": os.environ.get("ELSEVIER_API_KEY", "").strip(),
+                                     **({"X-ELS-Insttoken": os.environ["ELSEVIER_INSTTOKEN"].strip()}
+                                        if os.environ.get("ELSEVIER_INSTTOKEN", "").strip() else {}),
+                                     "Accept": "application/pdf"},
+                 "key": "ELSEVIER_API_KEY"},
+    "wiley": {"prefixes": ("10.1002/", "10.1111/", "10.1046/"), "pace": 10.0,   # Wiley: at most 60 per 10 min
+              "url": "https://api.wiley.com/onlinelibrary/tdm/v1/articles/{doi_q}",
+              "headers": lambda: {"Wiley-TDM-Client-Token": os.environ.get("WILEY_TDM_TOKEN", "").strip()},
+              "key": "WILEY_TDM_TOKEN"},
+}
+TDM_MIN_PAGES = 3      # Elsevier returns only the first page when the university does not license the article
+
+
+def _tdm_pdf(item) -> tuple:
+    """(PDF bytes, source) from a publisher's TDM API, or (None, why not / ""). Never used without its key."""
+    import urllib.parse
+    doi = (item.get("doi") or "").strip().lower()
+    for name, t in TDM.items():
+        if not doi.startswith(t["prefixes"]) or not os.environ.get(t["key"], "").strip():
+            continue
+        _pace("tdm-" + name, t["pace"])
+        try:
+            r = requests.get(t["url"].format(doi=doi, doi_q=urllib.parse.quote(doi, safe="")),
+                             headers={**HEADERS, **t["headers"]()}, timeout=90, allow_redirects=True)
+        except requests.RequestException as e:
+            return None, f"{name} TDM: {type(e).__name__}"
+        if r.status_code != 200 or r.content[:5] != b"%PDF-":
+            return None, f"{name} TDM: HTTP {r.status_code}" + (
+                " (not licensed, or not on the university network)" if r.status_code in (401, 403) else "")
+        try:
+            with pymupdf.open(stream=r.content, filetype="pdf") as d:
+                pages = len(d)
+                front = "\n".join(d[i].get_text() for i in range(min(2, pages)))
+        except Exception:
+            return None, f"{name} TDM: unreadable PDF"
+        if pages < TDM_MIN_PAGES:
+            return None, f"{name} TDM: only {pages} page(s) (the university does not license the full text)"
+        if not metadata.verified(item["title"], {"front": front, "title_guess": ""}):
+            return None, f"{name} TDM: PDF of another paper"
+        return r.content, f"{name} TDM API"
+    return None, ""
+
+
 def download_one(item) -> dict:
     """{"ok": True, "path": ...} or {"ok": False, "reason": ...} (then the paper goes on the manual list)."""
+    data, tdm = _tdm_pdf(item)          # subscribed full text through the publisher's TDM API first
+    if data:
+        folder = kb.PAPERS_DIR / DOWNLOAD_DIR
+        folder.mkdir(exist_ok=True)
+        path = kb.unique_path(folder / _safe_name(item["title"]))
+        path.write_bytes(data)
+        return {"ok": True, "path": str(path), "url": tdm}
     urls = list(dict.fromkeys((item.get("pdf_urls") or []) + (item.get("publisher_pdfs") or [])))
     tried, seen = 0, set(urls)
     for step in ("links", "unpaywall", "more"):
@@ -871,6 +928,8 @@ def download_one(item) -> dict:
                 return {"ok": True, "path": str(path), "url": url}
     reason = "no open-access PDF known" if not tried else \
         f"none of the {tried} PDF link(s) gave this paper's PDF (subscription, publisher page or blocked)"
+    if tdm:
+        reason += "; " + tdm
     add_manual(item, reason)
     return {"ok": False, "reason": reason}
 
