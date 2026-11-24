@@ -635,6 +635,8 @@ class AutoDownloadSettings(BaseModel):
     per_day: int | None = None
     max_waiting: int | None = None
     hour: int | None = None
+    search: int | None = None
+    search_years: int | None = None
 
 
 @app.get("/api/autodownload")

@@ -2196,7 +2196,7 @@ async function renderAutoDownload(box) {
   const s = d.settings, last = d.history || [];
   const num = (id, v, min, max, title) => `<input id="${id}" type="number" min="${min}" max="${max}" value="${v}" title="${title}" style="width:46px">`;
   const run = r => `<details style="margin:2px 0"><summary>${esc(r.date.replace("T", " "))} · ${r.kind === "daily" ? "daily" : "run by hand"} ·
-      ${r.skipped ? esc(r.skipped) : `${r.items.filter(i => i.ok).length} downloaded, ${r.items.filter(i => !i.ok).length} without a free PDF`}</summary>
+      ${r.skipped ? esc(r.skipped) : `${r.items.filter(i => i.ok).length} downloaded, ${r.items.filter(i => !i.ok).length} without a PDF`}${r.search_found != null ? ` · search: ${r.search_found} new paper(s) found` : r.search ? ` · ${esc(r.search)}` : ""}</summary>
       ${r.items.map(i => `<div style="margin:2px 0 2px 12px">${i.ok ? "✅" : "❌"} ${esc(i.title)}
         <div class="why">${esc(i.why)}${i.ok ? "" : `<br>${esc(i.reason)} → on the download list`}</div></div>`).join("")}</details>`;
   box.innerHTML = `<div class="kv" style="border:1px solid var(--line, #ddd);border-radius:6px;padding:6px 8px;margin-bottom:8px">
@@ -2204,16 +2204,20 @@ async function renderAutoDownload(box) {
       <label style="font-weight:400;margin-left:6px"><input type="checkbox" id="adOn" ${s.enabled ? "checked" : ""}> on</label></div>
     <div style="font-size:12px">Every day from ${num("adHour", s.hour, 0, 23, "hour of the day")}:00, up to
       ${num("adPer", s.per_day, 0, 50, "papers per day")} papers of this list (best first), only while at most
-      ${num("adMax", s.max_waiting, 0, 200, "longest processing queue")} papers wait for processing. Open-access PDFs only;
-      a paper without a free PDF goes on the download list. Downloaded papers are processed automatically.
+      ${num("adMax", s.max_waiting, 0, 200, "longest processing queue")} papers wait for processing. First the
+      ${num("adSearch", s.search, 0, 20, "new papers from the web search per day (0 = no search)")} best new papers of a web
+      search for the project's research question (last ${num("adYears", s.search_years, 0, 30, "years searched")} years, no
+      LLM), then this list. Publisher APIs (Elsevier, Wiley, Springer; subscribed papers need the RWTH VPN) and
+      open-access PDFs; a paper without a PDF goes on the download list. Downloaded papers are processed automatically.
       <button id="adRun" ${d.status.running ? "disabled" : ""}>${d.status.running ? "Running…" : "Run now"}</button>
       <span id="adStatus" style="color:var(--muted)">${esc(d.status.text || "")}</span></div>
     <div style="font-size:12px;margin-top:3px">${last.length ? last.map(run).join("") : '<span style="color:var(--muted)">No automatic download yet in this project.</span>'}</div></div>`;
   const save = async () => {
     await jsonPost("/api/autodownload", { enabled: box.querySelector("#adOn").checked, hour: +box.querySelector("#adHour").value,
-      per_day: +box.querySelector("#adPer").value, max_waiting: +box.querySelector("#adMax").value });
+      per_day: +box.querySelector("#adPer").value, max_waiting: +box.querySelector("#adMax").value,
+      search: +box.querySelector("#adSearch").value, search_years: +box.querySelector("#adYears").value });
   };
-  ["#adOn", "#adHour", "#adPer", "#adMax"].forEach(id => box.querySelector(id).onchange = save);
+  ["#adOn", "#adHour", "#adPer", "#adMax", "#adSearch", "#adYears"].forEach(id => box.querySelector(id).onchange = save);
   box.querySelector("#adRun").onclick = async () => {
     await save();
     await fetch("/api/autodownload/run", { method: "POST" });

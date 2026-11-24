@@ -511,7 +511,8 @@ a biological "catabolic process"); the LLM's judgement of vague terms varies bet
 
 The box at the top of the **📥 To download** tab switches it on or off (`autodownload.py`, settings in
 `autodownload.json`). Once a day (from the set hour, while the program runs) it downloads up to *n* papers of that
-list for the current project, best first, but only while at most *m* papers wait for processing and the LLM quota is
+list for the current project, best first (before them the best new papers of a web search for the project's
+research question, last years only, no LLM), but only while at most *m* papers wait for processing and the LLM quota is
 not used up, and queues them for processing. Open-access PDFs only (the paper's links, Unpaywall, Semantic Scholar,
 arXiv, ACL Anthology, OpenAlex, CORE; with ELSEVIER_API_KEY / WILEY_TDM_TOKEN / SPRINGER_API_KEY in `.env` first the publisher's API for
 papers the university licenses), kept only when the title is on its first pages; a paper without a free PDF

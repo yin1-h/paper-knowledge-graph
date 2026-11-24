@@ -3,8 +3,9 @@
 Once a day (from DAILY_HOUR on, while the program runs) for the current project:
   1. budget = per_day, but only as many as keep the processing queue at most max_waiting papers long (the LLM quota
      processes about 60 papers a day; a longer queue only waits) and nothing while the quota is used up
-  2. candidates = discover.recommended(), best first (new approaches, the download list, missing method details);
-     a paper the automatic download tried before is not tried again
+  2. candidates: first the `search` best new papers of a web search with the project's research question (last
+     `search_years` years, no LLM), then discover.recommended(), best first (new approaches, the download list,
+     missing method details); a paper the automatic download tried before is not tried again
   3. discover.download_one: the publishers' APIs (Elsevier, Wiley, Springer Nature; subscribed papers from the
      university network or VPN), then open-access PDFs (the paper's own links, Unpaywall, Semantic Scholar, arXiv,
      ACL, OpenAlex, CORE); the PDF is kept only when its first pages carry the paper's title. A paper without a free PDF
@@ -25,7 +26,7 @@ from pathlib import Path
 import kb
 
 SETTINGS = Path("autodownload.json")          # in the program folder (the working directory)
-DEFAULTS = {"enabled": True, "per_day": 5, "max_waiting": 10, "hour": 6}
+DEFAULTS = {"enabled": True, "per_day": 5, "max_waiting": 10, "hour": 6, "search": 2, "search_years": 2}
 CHECK_S = 1800
 status = {"running": False, "text": ""}
 _lock = threading.Lock()
@@ -41,7 +42,8 @@ def settings() -> dict:
 def save_settings(new: dict) -> dict:
     s = settings()
     s["enabled"] = bool(new.get("enabled", s["enabled"]))
-    for key, lo, hi in (("per_day", 0, 50), ("max_waiting", 0, 200), ("hour", 0, 23)):
+    for key, lo, hi in (("per_day", 0, 50), ("max_waiting", 0, 200), ("hour", 0, 23), ("search", 0, 20),
+                        ("search_years", 0, 30)):
         if key in new:
             s[key] = max(lo, min(hi, int(new[key])))
     SETTINGS.write_text(json.dumps(s, indent=1), encoding="utf-8")
@@ -68,6 +70,43 @@ def ran_today(runs=None) -> bool:
     return any(r["date"].startswith(today) and r.get("kind") == "daily" for r in (runs or history()))
 
 
+def _search_new(s: dict, run: dict) -> list:
+    """Web search with the project's research question(s) (segments.project_goal; no LLM: the program's own search
+    over Semantic Scholar, OpenAlex, arXiv and Crossref, ranked by meaning): the `search` most relevant papers of the
+    last `search_years` years that are not in the project, marked important ones first."""
+    import discover
+    import segments
+    if not s.get("search"):
+        return []
+    goal = [q.lstrip("- ").strip() for q in segments.project_goal().splitlines() if q.strip()]
+    if not goal:
+        run["search"] = "no research question in this project (ask one in the Question box to enable the search)"
+        return []
+    year_from = date.today().year - s["search_years"] if s.get("search_years") else None
+    found = []
+    for q in goal[:2]:
+        status["text"] = "Searching the web for new papers on the project's question…"
+        try:
+            res = discover.search(q, year_from=year_from)["results"]
+        except Exception as e:
+            run["search"] = f"search failed: {type(e).__name__}: {str(e)[:120]}"
+            continue
+        for r in res:
+            if r.get("in_project") or r.get("relevance", 0) < discover.RELEVANT:
+                continue
+            r["reasons"] = [f"new paper found by the daily search for the project's question "
+                            f"(relevance {r.get('relevance', 0):.2f}{', ' + r['important'] if r.get('important') else ''})"]
+            found.append(r)
+    found.sort(key=lambda r: (not r.get("important"), -r.get("relevance", 0)))
+    seen, out = set(), []
+    for r in found:
+        if r["key"] not in seen:
+            seen.add(r["key"])
+            out.append(r)
+    run["search_found"] = len(out)
+    return out[: s["search"]]
+
+
 def run_once(kind="daily") -> dict:
     """One automatic download for the current project (kind "daily" from the loop, "manual" from Run now)."""
     import discover
@@ -92,7 +131,7 @@ def run_once(kind="daily") -> dict:
             # tried once is enough, except when it failed only because the computer was off the university
             # network (the publisher's API would give it from the VPN): those are tried again the next day
             tried = {i["key"] for r in runs for i in r.get("items", []) if i["ok"] or "VPN" not in i.get("reason", "")}
-            todo = [r for r in discover.recommended() if r["key"] not in tried]
+            todo = [r for r in _search_new(s, run) + discover.recommended() if r["key"] not in tried]
             got = []
             for r in todo:
                 if len(got) >= budget or len(run["items"]) >= budget * 3:
@@ -103,7 +142,7 @@ def run_once(kind="daily") -> dict:
                 except Exception as e:                       # network error: try again another day
                     res = {"ok": False, "reason": f"{type(e).__name__}: {str(e)[:150]}"}
                 run["items"].append({"key": r["key"], "title": r["title"], "doi": r.get("doi", ""),
-                                     "why": r["reasons"][0] if r["reasons"] else "", "ok": res["ok"],
+                                     "why": r["reasons"][0] if r.get("reasons") else "", "ok": res["ok"],
                                      "path": res.get("path", ""), "url": res.get("url", ""), "reason": res.get("reason", "")})
                 if res["ok"]:
                     got.append(Path(res["path"]))
