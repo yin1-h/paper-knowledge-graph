@@ -16,9 +16,10 @@ title + abstract. Each result says whether a free PDF is known and whether it lo
   - recent paper in a leading journal (its citations cannot show importance yet)
 Important papers without a free PDF are the ones to download by hand (e.g. with the university's access).
 
-Download: first the publishers' text-and-data-mining APIs for subscribed papers, when their keys are in .env
-(Elsevier: ELSEVIER_API_KEY, optional ELSEVIER_INSTTOKEN, else from the university network or VPN; Wiley:
-WILEY_TDM_TOKEN; only papers the university licenses, for research use, see the publishers' TDM terms); then every
+Download: first the publishers' APIs, when their keys are in .env (Elsevier: ELSEVIER_API_KEY, optional
+ELSEVIER_INSTTOKEN; Wiley: WILEY_TDM_TOKEN or WILEY_API_KEY; Springer Nature: SPRINGER_API_KEY or
+Springer_Meta_API_KEY). Subscribed full text needs the university network or VPN; only papers the university
+licenses, for research use (see the publishers' TDM terms). Then every
 known open-access PDF (publisher, repository, arXiv, Semantic Scholar; Unpaywall when UNPAYWALL_EMAIL is set in
 .env) and keeps the first response that really is a PDF of this paper. Files go to
 <project folder>/downloaded/; papers that cannot be downloaded are put on the "download manually" list
@@ -845,50 +846,79 @@ def _fetch_pdf(url, title):
     return r.content if metadata.verified(title, {"front": front, "title_guess": ""}) else None
 
 
-# Publisher text-and-data-mining APIs (subscribed full text; keys in .env). DOI prefixes of each publisher.
+# Publisher text-and-data-mining APIs (keys in .env, several spellings accepted). DOI prefixes of each publisher.
+# Elsevier and Wiley give the full text of subscribed papers when the request comes from the university network
+# (campus or VPN; Elsevier also with an institution token); Springer Nature's Meta API gives the PDF link, whose PDF
+# is free for open-access papers and needs the university network for subscribed ones.
 TDM = {
-    "elsevier": {"prefixes": ("10.1016/",), "pace": 0.2,
-                 "url": "https://api.elsevier.com/content/article/doi/{doi}",
-                 "headers": lambda: {"X-ELS-APIKey": os.environ.get("ELSEVIER_API_KEY", "").strip(),
-                                     **({"X-ELS-Insttoken": os.environ["ELSEVIER_INSTTOKEN"].strip()}
-                                        if os.environ.get("ELSEVIER_INSTTOKEN", "").strip() else {}),
-                                     "Accept": "application/pdf"},
-                 "key": "ELSEVIER_API_KEY"},
+    "elsevier": {"prefixes": ("10.1016/",), "pace": 0.2, "keys": ("ELSEVIER_API_KEY",),
+                 "url": "https://api.elsevier.com/content/article/doi/{doi}"},
     "wiley": {"prefixes": ("10.1002/", "10.1111/", "10.1046/"), "pace": 10.0,   # Wiley: at most 60 per 10 min
-              "url": "https://api.wiley.com/onlinelibrary/tdm/v1/articles/{doi_q}",
-              "headers": lambda: {"Wiley-TDM-Client-Token": os.environ.get("WILEY_TDM_TOKEN", "").strip()},
-              "key": "WILEY_TDM_TOKEN"},
+              "keys": ("WILEY_TDM_TOKEN", "WILEY_API_KEY"),
+              "url": "https://api.wiley.com/onlinelibrary/tdm/v1/articles/{doi_q}"},
+    "springer": {"prefixes": ("10.1007/", "10.1038/", "10.1186/", "10.1140/", "10.1617/"), "pace": 1.0,
+                 "keys": ("SPRINGER_API_KEY", "Springer_Meta_API_KEY", "Springer_Open_Access_API_KEY"),
+                 "url": "https://api.springernature.com/meta/v2/json"},
 }
 TDM_MIN_PAGES = 3      # Elsevier returns only the first page when the university does not license the article
+OFF_CAMPUS = " (not licensed, or not on the university network: connect the RWTH VPN)"
+
+
+def _env(*names) -> str:
+    for n in names:
+        v = os.environ.get(n, "").strip().strip('"')
+        if v:
+            return v
+    return ""
+
+
+def _tdm_request(name, t, doi, key):
+    """The publisher's response for this DOI (a PDF, or an error page)."""
+    import urllib.parse
+    if name == "elsevier":
+        headers = {"X-ELS-APIKey": key, "Accept": "application/pdf"}
+        token = _env("ELSEVIER_INSTTOKEN")
+        if token:
+            headers["X-ELS-Insttoken"] = token
+        return requests.get(t["url"].format(doi=doi), headers={**HEADERS, **headers}, timeout=90)
+    if name == "wiley":
+        return requests.get(t["url"].format(doi_q=urllib.parse.quote(doi, safe="")),
+                            headers={**HEADERS, "Wiley-TDM-Client-Token": key}, timeout=90, allow_redirects=True)
+    # Springer Nature: the Meta API names the PDF link (link.springer.com or nature.com)
+    meta = requests.get(t["url"], params={"q": f"doi:{doi}", "api_key": key}, headers=HEADERS, timeout=60)
+    meta.raise_for_status()
+    recs = meta.json().get("records") or []
+    links = [u.get("value") for r in recs for u in r.get("url", []) if u.get("format") == "pdf"]
+    url = (links[0] if links else f"https://link.springer.com/content/pdf/{doi}.pdf").replace("http://", "https://")
+    return requests.get(url, headers={**HEADERS, "Accept": "application/pdf"}, timeout=90, allow_redirects=True)
 
 
 def _tdm_pdf(item) -> tuple:
-    """(PDF bytes, source) from a publisher's TDM API, or (None, why not / ""). Never used without its key."""
-    import urllib.parse
+    """(PDF bytes, source) from a publisher's API, or (None, why not / ""). Never used without its key."""
     doi = (item.get("doi") or "").strip().lower()
     for name, t in TDM.items():
-        if not doi.startswith(t["prefixes"]) or not os.environ.get(t["key"], "").strip():
+        key = _env(*t["keys"])
+        if not doi.startswith(t["prefixes"]) or not key:
             continue
         _pace("tdm-" + name, t["pace"])
         try:
-            r = requests.get(t["url"].format(doi=doi, doi_q=urllib.parse.quote(doi, safe="")),
-                             headers={**HEADERS, **t["headers"]()}, timeout=90, allow_redirects=True)
+            r = _tdm_request(name, t, doi, key)
         except requests.RequestException as e:
-            return None, f"{name} TDM: {type(e).__name__}"
+            return None, f"{name} API: {type(e).__name__}"
         if r.status_code != 200 or r.content[:5] != b"%PDF-":
-            return None, f"{name} TDM: HTTP {r.status_code}" + (
-                " (not licensed, or not on the university network)" if r.status_code in (401, 403) else "")
+            return None, f"{name} API: " + (f"HTTP {r.status_code}" if r.status_code != 200 else "no PDF") + (
+                OFF_CAMPUS if r.status_code in (401, 403) or r.content[:5] != b"%PDF-" else "")
         try:
             with pymupdf.open(stream=r.content, filetype="pdf") as d:
                 pages = len(d)
                 front = "\n".join(d[i].get_text() for i in range(min(2, pages)))
         except Exception:
-            return None, f"{name} TDM: unreadable PDF"
+            return None, f"{name} API: unreadable PDF"
         if pages < TDM_MIN_PAGES:
-            return None, f"{name} TDM: only {pages} page(s) (the university does not license the full text)"
+            return None, f"{name} API: only {pages} page(s)" + OFF_CAMPUS
         if not metadata.verified(item["title"], {"front": front, "title_guess": ""}):
-            return None, f"{name} TDM: PDF of another paper"
-        return r.content, f"{name} TDM API"
+            return None, f"{name} API: PDF of another paper"
+        return r.content, f"{name} API"
     return None, ""
 
 

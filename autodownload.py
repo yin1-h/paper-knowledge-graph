@@ -5,8 +5,9 @@ Once a day (from DAILY_HOUR on, while the program runs) for the current project:
      processes about 60 papers a day; a longer queue only waits) and nothing while the quota is used up
   2. candidates = discover.recommended(), best first (new approaches, the download list, missing method details);
      a paper the automatic download tried before is not tried again
-  3. discover.download_one: open-access PDFs only (the paper's own links, Unpaywall, Semantic Scholar, arXiv, ACL,
-     OpenAlex, CORE); the PDF is kept only when its first pages carry the paper's title. A paper without a free PDF
+  3. discover.download_one: the publishers' APIs (Elsevier, Wiley, Springer Nature; subscribed papers from the
+     university network or VPN), then open-access PDFs (the paper's own links, Unpaywall, Semantic Scholar, arXiv,
+     ACL, OpenAlex, CORE); the PDF is kept only when its first pages carry the paper's title. A paper without a free PDF
      goes on the download list (and into the project's Zotero collection), as with the button
   4. the downloaded PDFs are queued for processing (pipeline.update "now")
 No site's robot protection is bypassed: a PDF behind a login or a bot check is reported as not downloadable.
@@ -88,7 +89,9 @@ def run_once(kind="daily") -> dict:
         elif budget == 0:
             run["skipped"] = f"{waiting} papers already wait for processing (limit {s['max_waiting']})"
         else:
-            tried = {i["key"] for r in runs for i in r.get("items", [])}
+            # tried once is enough, except when it failed only because the computer was off the university
+            # network (the publisher's API would give it from the VPN): those are tried again the next day
+            tried = {i["key"] for r in runs for i in r.get("items", []) if i["ok"] or "VPN" not in i.get("reason", "")}
             todo = [r for r in discover.recommended() if r["key"] not in tried]
             got = []
             for r in todo:
