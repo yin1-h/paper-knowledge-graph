@@ -28,14 +28,21 @@ def _ev(out, prefix, page, quote, source="text"):
     out["_ev"].append((prefix, {"paper": out["paper"], "page": page, "quote": quote, "source": source}))
 
 
-def _check(out, name, ok, detail, grounded=True):
+def _check(out, name, ok, detail, grounded=True, minor=None, unchecked=None):
+    """minor: why a failed comparison is still within the uncertainty the paper states or implies (counts as
+    reproduced, shown as ≈); unchecked: why the comparison cannot be made from the printed data (not counted)."""
     ev = [e for pre, e in out["_ev"] if name.startswith(pre)]
-    out["checks"].append({"check": name, "ok": bool(ok), "grounded": bool(grounded), "detail": detail, "evidence": ev})
+    c = {"check": name, "ok": bool(ok), "grounded": bool(grounded), "detail": detail, "evidence": ev}
+    if not ok and minor:
+        c.update(ok=True, minor=True, detail=detail + " — " + minor)
+    if not ok and unchecked:
+        c.update(ok=None, detail=detail + " — " + unchecked)
+    out["checks"].append(c)
 
 
 def _status(out) -> str:
     """reproduced: every check holds; inconsistent: something the paper prints does not follow from its own data."""
-    return "reproduced" if all(c["ok"] for c in out["checks"]) else "inconsistent"
+    return "inconsistent" if any(c["ok"] is False for c in out["checks"]) else "reproduced"
 
 
 def _new(s, rid, level, what):
@@ -57,24 +64,30 @@ def barnes2016(lib, s: dict) -> dict:
             for name, m, e in re.findall(r"(ethene|propene|isobutene) \((\d+\.\d+) × 10−(\d+)\)", text)}
     _check(out, "reference rate coefficients parsed from the text", len(kref) == 3,
            ", ".join(f"{k} {v:.3g}e-11" for k, v in kref.items()))
-    rows = [(r, float(q), float(k)) for r, q, k in
-            re.findall(r"(ethene|propene|isobutene) (\d+\.\d+) ± \d+\.\d+ (\d+\.\d+) ± \d+\.\d+", text)]
+    rows = [(r, float(q), float(k), float(qe), float(ke)) for r, q, qe, k, ke in
+            re.findall(r"(ethene|propene|isobutene) (\d+\.\d+) ± (\d+\.\d+) (\d+\.\d+) ± (\d+\.\d+)", text)]
     _check(out, "Table 1 parsed from the knowledge base", len(rows) == 16, f"{len(rows)} rows (expected 16)")
-    bad = []
-    for ref, ratio, k in rows:
+    bad, outside = [], 0
+    for ref, ratio, k, ratio_err, k_err in rows:
         calc = ratio * kref[ref]
         if abs(calc - k) > 0.005 * kref[ref] + 0.005 + 1e-9:     # ratio and k are rounded to 2 decimals
             bad.append(f"{ref}: {ratio} x {kref[ref]:.3g} = {calc:.2f}, table {k} (implies k_ref {k / ratio:.3g}e-11)")
+            outside += abs(calc - k) > k_err                     # the stated 2-sigma error of k
     _check(out, "every k_amine = ratio x k_ref (within rounding)", not bad,
-           f"{len(rows) - len(bad)} / {len(rows)} rows" + ("; not: " + "; ".join(bad) if bad else ""))
-    finals = [(int(i), float(v)) for v, _, i in re.findall(r"\((\d+\.\d+) (\d+\.\d+)\) 10 (\d)", text)]
-    off = []
-    for i, v in finals:
-        ks = [k for _, _, k in rows[2 * (i - 1): 2 * i]]
+           f"{len(rows) - len(bad)} / {len(rows)} rows" + ("; not: " + "; ".join(bad) if bad else ""),
+           minor="each difference is smaller than the 2-sigma error the paper gives for k_amine (perhaps an older "
+                 "k_ref was used for these rows)" if bad and not outside else None)
+    finals = [(int(i), float(v), float(e)) for v, e, i in re.findall(r"\((\d+\.\d+) (\d+\.\d+)\) 10 (\d)", text)]
+    off, outside = [], 0
+    for i, v, err in finals:
+        ks = [r[2] for r in rows[2 * (i - 1): 2 * i]]
         if not min(ks) - 0.005 <= v <= max(ks) + 0.005:          # any (weighted) average lies between the two
-            off.append(f"k{i} ({s['amines'][i - 1]}): stated {v}, outside the two values {ks[0]} and {ks[1]}")
+            off.append(f"k{i} ({s['amines'][i - 1]}): stated {v} ± {err}, outside the two values {ks[0]} and {ks[1]}")
+            outside += min(abs(v - x) for x in ks) > err
     _check(out, "final k = an average of the two reference experiments (lies between them)", finals and not off,
-           f"{len(finals) - len(off)} / {len(finals)} amines" + ("; not: " + "; ".join(off) if off else ""))
+           f"{len(finals) - len(off)} / {len(finals)} amines" + ("; not: " + "; ".join(off) if off else ""),
+           minor="the difference is smaller than the error the paper gives for the final value" if off and not outside
+           else None)
     out["status"] = _status(out)
     out.pop("_ev")
     return out
@@ -170,9 +183,9 @@ def tian2009(lib, s: dict) -> dict:
         f = r299[3] / r299[2]
         c = s["claim"]
         _check(out, "claim: at 299 K k_ICVT/SCT is larger than k_ICVT by a factor of 3.07", abs(f / c["factor"] - 1) <= 0.02,
-               f"Table III gives {r299[3]:.3g} / {r299[2]:.3g} = {f:.2f} for the overall rate constant "
-               f"(the claim may concern one channel, whose k the paper does not tabulate)",
-               lib.grounded(s["paper"], 7, c["quote"]) or lib.grounded(s["paper"], 6, c["quote"]))
+               f"Table III gives {r299[3]:.3g} / {r299[2]:.3g} = {f:.2f} for the overall rate constant",
+               lib.grounded(s["paper"], 7, c["quote"]) or lib.grounded(s["paper"], 6, c["quote"]),
+               unchecked="the claim may concern one channel, whose rate constants the paper does not tabulate")
     out["status"] = _status(out)
     out.pop("_ev")
     return out

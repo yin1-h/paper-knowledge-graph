@@ -1978,6 +1978,11 @@ async function renderApproaches() {
 }
 
 
+// result mark of one check: ✓ holds, ≈ differs within the paper's stated or implied uncertainty, ✗ does not hold,
+// – cannot be settled from the printed data (not counted)
+const checkMark = c => c.ok === null ? ["–", "#6b7280", "Not checkable from the data the paper prints; not counted"]
+  : c.minor ? ["≈", "#b45309", "Differs, but within the uncertainty the paper states or implies; counts as reproduced"]
+  : c.ok ? ["✓", "#15803d", "Holds"] : ["✗", "#b91c1c", "Does not hold: beyond the paper's uncertainty"];
 // ---------- Validations of one approach, with evidence (checks.approach_validations) ----------
 // Every item of evidence opens the PDF at its page with the quoted sentence highlighted.
 function openEvidence(e) {
@@ -2002,7 +2007,7 @@ async function renderValidations(name, el) {
   const chips = list => (list || []).map(e => { evs.push(e); return evChip(e, evs.length - 1); }).join("");
   const rp = v.reproduction, ev = v.evidence, ru = v.rules;
   const reproStatus = approachRepro(name, { items: rp.items, not_reproducible: rp.not_reproducible ? [{ approach: name, reason: rp.not_reproducible }] : [] });
-  const nChecks = rp.items.reduce((n, r) => n + r.checks.length, 0), nOk = rp.items.reduce((n, r) => n + r.checks.filter(c => c.ok).length, 0);
+  const nChecks = rp.items.reduce((n, r) => n + r.checks.filter(c => c.ok !== null).length, 0), nOk = rp.items.reduce((n, r) => n + r.checks.filter(c => c.ok).length, 0);
   const cell = "padding:3px 6px;border-top:1px solid var(--line, #eee);vertical-align:top";
   const reproRes = reproStatus ? `${reproBadge(reproStatus.status)} ${esc(reproStatus.status === "inconsistent" ? "reproduced, paper inconsistent" : reproStatus.status)}` +
     (rp.items.length ? ` · ${nOk} / ${nChecks} checks hold` : ` · ${esc(rp.not_reproducible || "")}`) : "not assessed";
@@ -2012,7 +2017,7 @@ async function renderValidations(name, el) {
     `${ru.violations ? `<b style="color:#b91c1c">${ru.violations} violation(s)</b>` : "0 violations"}, ${ru.warnings} warning(s)` : "all rules hold") : "not checked yet";
   const reproDetail = rp.items.map(r => `<div style="margin:6px 0 2px">${reproBadge(r.status)} <b>${esc(r.paper)}</b>
       <span style="color:var(--muted)">(${esc(r.level)} level) ${esc(r.what)}</span></div>` +
-    r.checks.map(c => `<div style="margin:3px 0 0 8px"><span style="color:${c.ok ? "#15803d" : "#b91c1c"};font-weight:700">${c.ok ? "✓" : "✗"}</span>
+    r.checks.map(c => `<div style="margin:3px 0 0 8px"><span style="color:${checkMark(c)[1]};font-weight:700" title="${checkMark(c)[2]}">${checkMark(c)[0]}</span>
       ${esc(c.check)}${c.detail ? `: <span style="color:var(--muted)">${esc(c.detail)}</span>` : ""}
       ${c.grounded === false ? '<span class="badge" style="background:#fee2e2">quote not in KB</span>' : ""}</div>${chips(c.evidence)}`).join("")).join("");
   const evDetail = ev.flagged.map(b => `<div style="margin:3px 0 0 8px"><b style="color:${b.grade === "fabricated" ? "#b91c1c" : "#b45309"}">${b.grade}</b>
@@ -2055,8 +2060,8 @@ const approachRepro = (name, rep) => {
   const nr = (rep?.not_reproducible || []).find(x => x.approach === name);
   return nr ? { status: "not reproducible", items: [], reason: nr.reason } : null;
 };
-const checkLine = c => `<li style="margin:2px 0"><span style="color:${c.ok ? "#15803d" : "#b91c1c"};font-weight:700">
-  ${c.ok ? "✓" : "✗"}</span> ${esc(c.check)}: <span style="color:var(--muted)">${esc(c.detail)}</span>
+const checkLine = c => `<li style="margin:2px 0"><span style="color:${checkMark(c)[1]};font-weight:700" title="${checkMark(c)[2]}">
+  ${checkMark(c)[0]}</span> ${esc(c.check)}: <span style="color:var(--muted)">${esc(c.detail)}</span>
   ${c.grounded === false ? '<span class="badge" style="background:#fee2e2" title="The quote this check relies on was not found in the knowledge base">quote not in KB</span>' : ""}</li>`;
 const reproBlock = r => `<details style="margin:4px 0;font-size:12px"${r.status === "inconsistent" ? " open" : ""}>
   <summary>${reproBadge(r.status)} <b>${esc(r.paper)}</b> <span style="color:var(--muted)">(${esc(r.level)} level)</span></summary>

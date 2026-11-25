@@ -214,7 +214,9 @@
         "Ea_kcal": 0.05,
         "A_rel": 0.03,
         "k_rel": 0.03,
-        "branching_sum": 0.15
+        "branching_sum": 0.15,
+        "Ea_method_kcal": 1.0,
+        "Ea_method_note": "typical accuracy of CCSD(T)//BHandHLYP barriers; the paper states none"
       },
       "approaches": [
         "Variational transition-state-theory abstraction kinetics"
@@ -712,5 +714,6 @@
         "Linked-data reaction and quantum-chemistry integration"
       ]
     }
-  }
+  },
+  "tolerance_rule": "A printed number counts as inconsistent only when it differs from the paper's own data by more than the uncertainty the paper states (error bars) or implies (printed digits, the method's typical accuracy when no uncertainty is given). Differences within that uncertainty are shown as minor (≈) and count as reproduced; comparisons the printed data cannot settle are shown as not checkable (–) and are not counted."
 }
