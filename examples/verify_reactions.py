@@ -364,7 +364,7 @@ def main():
     cdir = Path(kb).parent / "checks"
     cdir.mkdir(exist_ok=True)
     at = __import__("time").strftime("%Y-%m-%d %H:%M")
-    (cdir / "reproductions.json").write_text(json.dumps(dict(reproduce.items(repro, spec), at=at), indent=1,
+    (cdir / "reproductions.json").write_text(json.dumps(dict(reproduce.items(repro, spec, formulas, numbers), at=at), indent=1,
                                                         ensure_ascii=False, default=float), encoding="utf-8")
     import cnl_check                               # controlled-language facts (rewrites cached; no LLM here)
     cnl = [x for label, d in runs.items() for x in cnl_check.check_run(label, d, cnl_check.ALIASES.get(label, [label]),

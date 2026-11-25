@@ -623,7 +623,17 @@
             "page": 9,
             "quote": "k(200–450 K) = A × (T /K)n × exp(−Ea/T )"
           }
-        ]
+        ],
+        "formula": "F1",
+        "tables": [
+          "T2",
+          "T3"
+        ],
+        "table_quotes": [
+          "Table 2. Rate coefﬁcients for allylic H migration in peroxy radicals",
+          "Table 3. Rate coefﬁcients for allylic H migration in peroxy radicals"
+        ],
+        "missing": "the SAR's rules that choose A, n, Ea from the substitution pattern of a peroxy radical are not coded, so k cannot yet be predicted for a radical the tables do not list"
       }
     ],
     "formula_only": [
@@ -646,7 +656,9 @@
             "page": 4,
             "quote": "k(T) = A  T 1 K n exp  − Ea RT  (3)"
           }
-        ]
+        ],
+        "formula": "F2",
+        "missing": "RMG itself (its rate-rule database and mechanism generation) is not run: it needs its database and a conda installation"
       },
       {
         "approach": "Thermal sorbent-degradation testing",
@@ -671,7 +683,9 @@
             "page": 3,
             "quote": "Thermal degradation activation energy of five tested amines"
           }
-        ]
+        ],
+        "formula": "F4",
+        "missing": "the activation energies of Table 2 cannot be refitted: the degradation rate constants k(T) behind them are only shown in Fig. 2"
       }
     ],
     "not_reproducible": {

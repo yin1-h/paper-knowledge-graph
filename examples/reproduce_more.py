@@ -25,6 +25,8 @@ REF = {
     "sct": "Y.-P. Liu et al., J. Am. Chem. Soc. 115 (1993) 2408 — small-curvature tunnelling, transmission "
            "coefficient >= 1",
     "branching": "branching ratio Γ_i = k_i / Σ_j k_j (definition)",
+    "sympy": "A. Meurer et al., PeerJ Comput. Sci. 3 (2017) e103 — SymPy, symbolic mathematics in Python",
+    "pint": "pint (Python package for physical quantities and units, pint.readthedocs.io)",
 }
 
 

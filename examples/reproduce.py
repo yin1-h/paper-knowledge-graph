@@ -258,7 +258,23 @@ def run(lib, spec: dict, runs: dict) -> dict:
     return res
 
 
-def items(res: dict, spec: dict) -> dict:
+def _formula_steps(f: dict, spec_f: dict) -> list:
+    """Steps of a layer-2 formula check (verify_reactions.layer2): the paper's formula, the code's, SymPy, pint."""
+    from reproduce_more import REF, _step
+    ev = [{"paper": f["paper"], "page": f["page"], "quote": f["quote"], "source": "text"}]
+    return [
+        _step("data", "The formula as printed in the paper", f"read as: {f['reading']}", formula=f["paper_formula"],
+              ref="the paper itself", evidence=ev),
+        _step("formula", "The same rate law in the code (examples/kinetics.py), evaluated on symbols",
+              formula=f["code_formula"], ref=REF["kooij"]),
+        _step("compare", "Symbolic equality: simplify(paper / code) == 1",
+              "equal" if f["equivalent"] else "NOT equal", ref=REF["sympy"]),
+        _step("compare", "Units: the code called with physical quantities",
+              f"{'consistent' if f['units_ok'] else 'NOT consistent'}: {f['units']}", ref=REF["pint"]),
+    ]
+
+
+def items(res: dict, spec: dict, formulas=(), numbers=None) -> dict:
     """The reproductions in one list, keyed by approach, for the KG generator's Checks and Approaches tabs."""
     r = spec["reproductions"]
     out = []
@@ -276,15 +292,53 @@ def items(res: dict, spec: dict) -> dict:
         out.append({"id": key, "paper": x["paper"], "approaches": r[key]["approaches"], "level": level,
                     "what": x["what"], "status": status, "checks": checks, **extra})
     st = spec["approach_status"]
+    from reproduce_more import REF, _step
+    fby = {f["id"]: f for f in formulas if f.get("id") != "control"}
+    sby = {f["id"]: f for f in spec.get("formulas", [])}
+
+    def process_of(p):
+        """Steps and charts for the partial / formula-only entries, from layers 2 and 3 of verify_reactions."""
+        fid = p.get("formula")
+        if not fid or fid not in fby:
+            return None
+        steps = _formula_steps(fby[fid], sby.get(fid, {}))
+        plots = []
+        tables = [t for t in (numbers or {}).get("tables", []) if t["id"] in p.get("tables", [])]
+        if tables:
+            rows = [r for t in tables for r in t["rows"]]
+            steps.insert(1, _step("data", "SAR rate parameters A, n, Ea and k(298 K) of the tables",
+                                  f"{len(rows)} rows of " + ", ".join(t["id"].replace("T", "Table ") for t in tables),
+                                  evidence=[{"paper": t["paper"], "page": t["page"], "quote": q, "source": "text"}
+                                            for t, q in zip(tables, p.get("table_quotes", []))]))
+            worst = max((abs(r["deviation"]) for r in rows), default=0)
+            steps.append(_step("result", "k(298 K) recomputed from A, n, Ea with the code", "k = A · (T/K)^n · exp(-Ea/T)"
+                               f" at T = 298 K; {sum(r['ok'] for r in rows)} of {len(rows)} rows within 10 %, largest "
+                               f"deviation {worst:.1%} (A, n, Ea are printed with 3-4 digits)"))
+            plain = [r for r in rows if not r["footnotes"]]
+            noted = [r for r in rows if r["footnotes"]]
+            plots.append({"title": "k(298 K): code against the table", "x_label": "table k(298 K) (s⁻¹)",
+                          "y_label": "code k(298 K) (s⁻¹)", "x_log": True, "y_log": True, "identity": True,
+                          "series": [{"name": "rows without footnotes", "kind": "points", "role": 0,
+                                      "x": [r["k_paper"] for r in plain], "y": [r["k_code"] for r in plain],
+                                      "labels": [r["row"] for r in plain]},
+                                     {"name": "rows with footnotes a / b (averaged or anchored values)", "kind": "points",
+                                      "role": 1, "x": [r["k_paper"] for r in noted], "y": [r["k_code"] for r in noted],
+                                      "labels": [r["row"] for r in noted]}]})
+        if p.get("missing"):
+            steps.append(_step("compare", "What could not be reproduced", p["missing"]))
+        return {"steps": steps, "plots": plots}
+
     def checks_of(p):
         ev = [dict(e, paper=p["paper"], source="text") for e in p.get("evidence", [])]
         return [{"check": c, "ok": ok, "grounded": True, "detail": "", "evidence": ev} for c, ok in p.get("checks", [])]
     for p in st["partial"]:
         out.append({"id": "partial:" + p["approach"], "paper": p["paper"], "approaches": [p["approach"]],
-                    "level": "data", "what": p["what"], "status": "partial", "checks": checks_of(p)})
+                    "level": "data", "what": p["what"], "status": "partial", "checks": checks_of(p),
+                    "process": process_of(p)})
     for p in st["formula_only"]:
         out.append({"id": "formula:" + p["approach"], "paper": p["paper"], "approaches": [p["approach"]],
-                    "level": "formula", "what": p["what"], "status": "formula only", "checks": checks_of(p)})
+                    "level": "formula", "what": p["what"], "status": "formula only", "checks": checks_of(p),
+                    "process": process_of(p)})
     not_rep = [{"approach": a, "reason": why} for why, names in st["not_reproducible"].items() for a in names]
     return {"items": out, "not_reproducible": not_rep}
 
