@@ -137,6 +137,29 @@ def galano(lib, s: dict) -> dict:
     check("claim: MA calculated is about one-third of experiment", c2["range"][0] <= ma <= c2["range"][1],
           f"calc / mean exp = {ma:.2f}", lib.grounded(s["paper"], s["table3_page"], c2["quote"]))
     out["fit"] = fit
+    from reproduce_more import REF, _line, _step
+    grid = [289 + j for j in range(23)]
+    series = []
+    for i, a in enumerate(("MA", "EA", "DMA")):
+        e = next(x for x in s["equations"] if x["amine"] == a)
+        series += [{"name": f"{a}: Table 3", "kind": "points", "role": i, "x": [1000 / x for x in T], "y": list(k[a])},
+                   {"name": f"{a}: refit", "kind": "line", "role": i, "x": [1000 / x for x in grid],
+                    "y": _line(lambda x, f=fit[a]: f["A"] * np.exp(-f["Ea_kcal"] / (R_KCAL * x)), grid)},
+                   {"name": f"{a}: printed", "kind": "line", "role": i, "dash": True, "x": [1000 / x for x in grid],
+                    "y": _line(lambda x, e=e: e["A"] * np.exp(e["exponent"] / x), grid)}]
+    out["process"] = {"steps": [
+        _step("data", "Calculated k(T) of MA, EA and DMA + OH at 290-310 K (Table 3)", "11 temperatures, 3 digits",
+              evidence=[T3]),
+        _step("formula", "Arrhenius refit", formula="ln k = ln A - Ea / (R T)", ref=REF["arrhenius"] + "; " + REF["lsq"]),
+        _step("result", "Refitted parameters", "; ".join(f"{a}: Ea = {fit[a]['Ea_kcal']:.2f} kcal/mol, A = {fit[a]['A']:.3g}, "
+                                                        f"R² = {fit[a]['r2']:.2f}" for a in fit)),
+        _step("compare", "Refit against the activation energies stated in the text", evidence=[EA]),
+        _step("compare", "Refit against the printed expressions", "read as exp(x / T) with x = -Ea / R in K; a difference "
+              "counts only beyond the method's uncertainty (1 kcal/mol)", evidence=list(EQ.values())),
+        _step("formula", "Branching ratios add up to 100 %", formula="Γ_i = k_i / Σ_j k_j × 100", ref=REF["branching"]
+              + " (Galano 2008, eq. 7)", evidence=[T4]),
+    ], "plots": [{"title": "Arrhenius plot: Table 3, refit and printed expressions", "x_label": "1000 / T (K⁻¹)",
+                  "y_label": "k (cm3 molecule-1 s-1)", "y_log": True, "series": series}]}
     return out
 
 
@@ -202,6 +225,27 @@ def atkinson(lib, s: dict, runs: dict) -> dict:
                         "literature": lit.get("branching_ratio"), "verdict": lit.get("verdict")})
         app.append({"amine": label, "sar_k_total": tot})
     out["application"] = app
+    from reproduce_more import REF, _step
+    pv = {p["name"]: p["paper"] for p in out["params"]}
+    out["process"] = {"steps": [
+        _step("data", "Group rate constants and substituent factors at 298 K",
+              f"k_prim {pv['k_prim']:.3g}, k_sec {pv['k_sec']:.3g}, k_tert {pv['k_tert']:.3g}, k_OH {pv['k_OH']:.2g}, "
+              f"k_NH2 {pv['k_NH2']:.2g}, k_NH {pv['k_NH']:.2g}, k_N {pv['k_N']:.2g} cm3 molecule-1 s-1; F(-CH2-) "
+              f"{pv['F_CH2_CH_C']}, F(-OH) {pv['F_OH']}, F(N groups) {pv['F_N']} (p. 802-803, Tables I and VI)", evidence=pev),
+        _step("formula", "Group additivity over every H-bearing group and N group of the molecule",
+              formula="k = Σ k_prim F(X) + Σ k_sec F(X)F(Y) + Σ k_tert F(X)F(Y)F(Z) + Σ k_OH + Σ k_N-group",
+              ref=REF["atkinson"]),
+        _step("result", "sar_oh.py applied to the 11 N-containing compounds of Table VII (structures from RDKit)",
+              "; ".join(f"{x['compound']} {x['code']}" for x in out["table7"]) + " (1e-12 cm3 molecule-1 s-1)"),
+        _step("compare", "Against the paper's 'Calculated' column, to the printed digits", evidence=t7),
+    ], "plots": [{"title": "Table VII: code against the paper", "x_label": "paper (1e-12 cm3 molecule-1 s-1)",
+                  "y_label": "sar_oh.py (1e-12 cm3 molecule-1 s-1)", "x_log": True, "y_log": True, "identity": True,
+                  "series": [{"name": "paper 'Calculated'", "kind": "points", "role": 0,
+                              "x": [float(x["paper_calc"]) for x in out["table7"]], "y": [x["code"] for x in out["table7"]],
+                              "labels": [x["compound"] for x in out["table7"]]},
+                             {"name": "paper 'Observed' (experiment)", "kind": "points", "role": 1,
+                              "x": [float(x["paper_obs"]) for x in out["table7"]], "y": [x["code"] for x in out["table7"]],
+                              "labels": [x["compound"] for x in out["table7"]]}]}]}
     return out
 
 
@@ -227,6 +271,8 @@ def items(res: dict, spec: dict) -> dict:
             extra["table"] = x["table7"]
             extra["params"] = x["params"]
             extra["application"] = x["application"]
+        if x.get("process"):
+            extra["process"] = x["process"]
         out.append({"id": key, "paper": x["paper"], "approaches": r[key]["approaches"], "level": level,
                     "what": x["what"], "status": status, "checks": checks, **extra})
     st = spec["approach_status"]

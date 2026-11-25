@@ -11,6 +11,31 @@ import math
 import re
 
 
+# References of the formulas the reproductions use (shown with each step in the KG generator)
+REF = {
+    "arrhenius": "S. Arrhenius, Z. Phys. Chem. 4 (1889) 226 — k = A exp(-Ea / RT)",
+    "kooij": "D. M. Kooij, Z. Phys. Chem. 12 (1893) 155 — modified Arrhenius form k = A T^n exp(-E / T)",
+    "lsq": "linear least squares of ln k against 1/T (Arrhenius plot); slope = -Ea / R",
+    "atkinson": "R. Atkinson, Int. J. Chem. Kinet. 19 (1987) 799 — structure-activity relationship, group rate "
+                "constants and substituent factors",
+    "relrate": "relative-rate method: k_amine = (k_amine / k_ref) · k_ref (Barnes et al. 2016, eq. I)",
+    "stern": "O. Stern, M. Volmer, Phys. Z. 20 (1919) 183 — Stern-Volmer quenching: 1/Φ = intercept + gradient · [M]",
+    "idealgas": "ideal gas law: [M] = p / (k_B T)",
+    "vtst": "D. G. Truhlar, B. C. Garrett, Annu. Rev. Phys. Chem. 35 (1984) 159 — variational TST: k_VTST <= k_TST",
+    "sct": "Y.-P. Liu et al., J. Am. Chem. Soc. 115 (1993) 2408 — small-curvature tunnelling, transmission "
+           "coefficient >= 1",
+    "branching": "branching ratio Γ_i = k_i / Σ_j k_j (definition)",
+}
+
+
+def _step(kind, title, text="", formula="", ref="", evidence=()):
+    return {"kind": kind, "title": title, "text": text, "formula": formula, "ref": ref, "evidence": list(evidence)}
+
+
+def _line(f, xs):
+    return [f(x) for x in xs]
+
+
 def _page(lib, title, page) -> str:
     return " ".join(lib.page_text(title, page))
 
@@ -88,6 +113,21 @@ def barnes2016(lib, s: dict) -> dict:
            f"{len(finals) - len(off)} / {len(finals)} amines" + ("; not: " + "; ".join(off) if off else ""),
            minor="the difference is smaller than the error the paper gives for the final value" if off and not outside
            else None)
+    ev = lambda q: [{"paper": s["paper"], "page": 3, "quote": q, "source": "text"}]
+    out["process"] = {"steps": [
+        _step("data", "Measured ratios k_amine / k_ref and derived k_amine (Table 1); reference rate coefficients from "
+                      "the text", ", ".join(f"{k}: {v:.3g}e-11" for k, v in kref.items()) + " cm3 molecule-1 s-1",
+              evidence=ev("Rate Coeﬃcient Ratios, kamine/kref, and the Derived Rate Coeﬃcients") + ev("propene (2.9 × 10−11)")),
+        _step("formula", "Recompute every k_amine", formula="k_amine = (k_amine / k_ref) × k_ref", ref=REF["relrate"]),
+        _step("compare", "Recomputed against Table 1", f"{len(rows) - len(bad)} of {len(rows)} rows agree within "
+              "rounding; the others differ by less than the stated 2σ error"),
+        _step("formula", "Final value: an average of the two reference experiments", formula="min(k1, k2) <= k_final <= max(k1, k2)",
+              ref="any (weighted) mean lies between its values", evidence=ev("The following ﬁnal rate coeﬃcients at 298 K")),
+    ], "plots": [{"title": "k_amine: recomputed (ratio × k_ref) against Table 1", "x_label": "ratio × k_ref (1e-11 cm3/s)",
+                  "y_label": "Table 1 k_amine (1e-11 cm3/s)", "identity": True, "series": [
+                      {"name": ref_name, "kind": "points", "role": i,
+                       "x": [r[1] * kref[r[0]] for r in rows if r[0] == ref_name],
+                       "y": [r[2] for r in rows if r[0] == ref_name]} for i, ref_name in enumerate(kref)]}]}
     out["status"] = _status(out)
     out.pop("_ev")
     return out
@@ -116,6 +156,24 @@ def li2014(lib, s: dict) -> dict:
     for c in s["claims"]:
         _check(out, c["check"], abs(c["value"] / c["table"] - 1) <= c["tol"],
                f"text {c['value']:.3g}, table {c['table']:.3g}", lib.grounded(s["paper"], c["page"], c["quote"]))
+    series, steps = [], []
+    for i, t in enumerate(s["tables"]):
+        sec = _section(_page(lib, s["paper"], t["page"]), t["start"], t["end"])
+        rows = [(float(T), float(k) * 1e13) for T, _, k in re.findall(r"\b(\d{3,4}) (\d\.\d\d) (\d\.\d\d)\b", sec)]
+        grid = [880 + 10 * j for j in range(52)]
+        series += [{"name": t["name"] + ": measured", "kind": "points", "role": i, "x": [1000 / T for T, _ in rows],
+                    "y": [k for _, k in rows]},
+                   {"name": t["name"] + ": printed expression", "kind": "line", "role": i, "dash": True,
+                    "x": [1000 / T for T in grid], "y": _line(lambda T: t["A"] * T ** t["n"] * math.exp(t["x"] / T), grid)}]
+        steps += [_step("data", f"Measured k(T), {t['name']}", f"{len(rows)} rows, 901-1368 K",
+                        evidence=[{"paper": s["paper"], "page": t["page"], "quote": t["start"], "source": "text"}]),
+                  _step("formula", f"Printed fit expression, {t['name']}",
+                        formula=f"k = {t['A']:.3g} · T^{t['n']} · exp({t['x']:g} / T)  [cm3 mol-1 s-1]", ref=REF["kooij"],
+                        evidence=[{"paper": s["paper"], "page": 0, "quote": t["quote"], "source": "text"}])]
+    steps.append(_step("compare", "Expression against the measurements", "the deviation must stay within the 2σ "
+                       "uncertainty the paper states (±31 % for EA, ±29 % for DMA)"))
+    out["process"] = {"steps": steps, "plots": [{"title": "Measured k and the printed expressions", "x_label": "1000 / T (K⁻¹)",
+                                                  "y_label": "k (cm3 mol-1 s-1)", "y_log": True, "series": series}]}
     out["status"] = _status(out)
     out.pop("_ev")
     return out
@@ -144,6 +202,22 @@ def onel2015(lib, s: dict) -> dict:
         _check(out, c["check"], abs(val - c["stated"]) <= 0.006,
                f"{'1 - ' if c.get('complement') else ''}mean{tuple(c['values'])} = {val:.3f}, text {c['stated']}",
                all(f"{x:.2f}" in text5 for x in c["values"]) and lib.grounded(s["paper"], 5, c["quote"]))
+    calc = [100 / (r["intercept"] + r["gradient"] * 1e-18 * 101325 / (1.380649e-23 * r["T"]) * 1e-6) for r in s["stern_volmer"]]
+    out["process"] = {"steps": [
+        _step("data", "Stern-Volmer intercepts and gradients (Table 1)", "DMEA at 298 and 363 K, TMA at 298 K; free "
+              "intercept and intercept fixed to 1", evidence=[{"paper": s["paper"], "page": 4, "quote":
+              "Stern–Volmer parameters and the atmospheric pressure OH yields", "source": "text"}]),
+        _step("formula", "Gas density at 760 Torr", formula="[M] = p / (k_B T)", ref=REF["idealgas"]),
+        _step("formula", "OH yield at 760 Torr", formula="Φ_OH = 1 / (intercept + gradient · [M])", ref=REF["stern"]),
+        _step("compare", "Computed yields against Table 1", "within rounding or 1.5 %"),
+        _step("formula", "Branching ratios from the HO2 yields (Table 2)", formula="r1a = mean Φ_HO2;  r(N-H) = 1 - r1a",
+              ref="the paper's assignment (Onel et al. 2015, sec. 3.3)", evidence=[{"paper": s["paper"], "page": 5,
+              "quote": "Yields of HO2/DO2 and branching ratio for abstraction", "source": "text"}]),
+    ], "plots": [{"title": "OH yield at 760 Torr: computed against Table 1", "x_label": "computed Φ_OH (%)",
+                  "y_label": "Table 1 Φ_OH (%)", "identity": True, "series": [
+                      {"name": "Stern-Volmer fits", "kind": "points", "role": 0, "x": calc,
+                       "y": [r["yield"] for r in s["stern_volmer"]],
+                       "labels": [r["label"] for r in s["stern_volmer"]]}]}]}
     out["status"] = _status(out)
     out.pop("_ev")
     return out
@@ -186,6 +260,23 @@ def tian2009(lib, s: dict) -> dict:
                f"Table III gives {r299[3]:.3g} / {r299[2]:.3g} = {f:.2f} for the overall rate constant",
                lib.grounded(s["paper"], 7, c["quote"]) or lib.grounded(s["paper"], 6, c["quote"]),
                unchecked="the claim may concern one channel, whose rate constants the paper does not tabulate")
+    ev3 = [{"paper": s["paper"], "page": 7, "quote": "Calculated overall rate constants", "source": "text"}]
+    out["process"] = {"steps": [
+        _step("data", "k_TST, k_ICVT and k_ICVT/SCT at 23 temperatures (Table III); branching ratios (Table IV)",
+              "299-3000 K", evidence=ev3),
+        _step("formula", "Variational principle", formula="k_ICVT(T) <= k_TST(T)", ref=REF["vtst"]),
+        _step("formula", "Tunnelling only adds rate", formula="k_ICVT/SCT(T) = κ_SCT(T) · k_ICVT(T),  κ_SCT >= 1", ref=REF["sct"]),
+        _step("formula", "Branching ratios add up to one", formula="k1/k + k2/k = 1", ref=REF["branching"],
+              evidence=[{"paper": s["paper"], "page": 7, "quote": "Calculated branching ratios within the temperature range",
+                         "source": "text"}]),
+        _step("compare", "Every row against the three rules", "a violated row points to a misprint (2200 K: k_ICVT "
+              "printed as 10⁻¹⁰ instead of 10⁻¹¹)"),
+    ], "plots": [
+        {"title": "Table III: rate constants against temperature", "x_label": "T (K)", "y_label": "k (cm3 molecule-1 s-1)",
+         "y_log": True, "series": [{"name": n, "kind": "line+points", "role": i, "x": [r[0] for r in rows],
+                                    "y": [r[i + 1] for r in rows]} for i, n in enumerate(("k_TST", "k_ICVT", "k_ICVT/SCT"))]},
+        {"title": "Table IV: branching ratio of the CH3 channel", "x_label": "T (K)", "y_label": "k1 / k",
+         "series": [{"name": "k1/k", "kind": "line+points", "role": 0, "x": [b[0] for b in br], "y": [b[1] for b in br]}]}]}
     out["status"] = _status(out)
     out.pop("_ev")
     return out

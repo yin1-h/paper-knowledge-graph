@@ -112,6 +112,7 @@ def approach_validations(name: str) -> dict:
     items = [r for r in rep.get("items", []) if name in r.get("approaches", [])]
     nr = next((x for x in rep.get("not_reproducible", []) if x["approach"] == name), None)
     ev = [e for r in items for c in r["checks"] for e in c.get("evidence", [])]
+    ev += [e for r in items for st in (r.get("process") or {}).get("steps", []) for e in st.get("evidence", [])]
     _locate(ev)
     out["reproduction"] = {"items": items, "not_reproducible": nr["reason"] if nr else None, "at": rep.get("at")}
 
