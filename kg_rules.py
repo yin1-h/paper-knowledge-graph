@@ -10,6 +10,10 @@ Each relation of a paper (edge source -relation-> target, with the quoted senten
   K3 evidence   the quote's match with the PDF (evidence_check): weak                             (warning)
   K4 names      the quote names neither end of the relation (often fine: labels are paraphrased)  (info)
   K5 quote      a semantic relation without any quote                                            (warning)
+  K6 types      the entity types at both ends must be allowed for the relation (domain / range of each relation
+                type in shapes/kg_relations.ttl, e.g. explains: theory | concept -> task | concept | result) (warning)
+  K7 type clash the same name is used for two disjoint entity types (method and theory, material and task ...;
+                "concept" and "keyword" overlap with everything and are not counted)                (warning)
 
 The features are deterministic, so a passing claim is "supported by its sentence", not "true"; failing ones are
 listed with the reason in the "Checks" tab. Results: <project>/.paperkg/checks/kg_rules.json.
@@ -25,6 +29,8 @@ from locate import _tokens
 
 EX = "urn:paperkg:check#"
 SHAPES = Path(__file__).resolve().parent / "shapes" / "kg_claims.ttl"
+ONTOLOGY = Path(__file__).resolve().parent / "shapes" / "kg_relations.ttl"     # domain / range of the relations
+DISJOINT_TYPES = {"method", "theory", "task", "dataset", "metric", "result", "material", "condition"}
 NUMERIC_TYPES = {"result", "condition", "metric"}
 DASHES = str.maketrans({c: "-" for c in "‐‑‒–—−"})
 # chemical formulas: element symbols with counts, at least two symbols or one with a count (OH, HO2, O2, CH3NH2)
@@ -129,13 +135,31 @@ def features(c: dict) -> dict:
     return f
 
 
-def to_rdf(rows: list):
+def names_by_type() -> list:
+    """Names used for several disjoint entity types: [{"name", "types": {type: [node ids]}}]."""
+    by = defaultdict(lambda: defaultdict(list))
+    with kb._connect() as conn:
+        for r in conn.execute("SELECT id, type, label FROM nodes"):
+            if r["type"] in DISJOINT_TYPES:
+                by[" ".join((r["label"] or "").lower().split())][r["type"]].append(r["id"])
+    return [{"name": n, "types": dict(t)} for n, t in by.items() if n]
+
+
+def to_rdf(rows: list, names_list=()):
     from rdflib import Graph, Literal, Namespace, RDF, URIRef
     ns = Namespace(EX)
     g = Graph()
+    for i, nm in enumerate(names_list):
+        n = URIRef(f"{EX}name{i}")
+        g.add((n, RDF.type, ns.Name))
+        for t in nm["types"]:
+            g.add((n, ns.entityType, Literal(t)))
     for i, (c, f) in enumerate(rows):
         n = URIRef(f"{EX}claim{i}")
         g.add((n, RDF.type, ns.Claim))
+        g.add((n, ns.relation, Literal(c["relation"])))
+        g.add((n, ns.sourceType, Literal(c["source_type"])))
+        g.add((n, ns.targetType, Literal(c["target_type"])))
         g.add((n, ns.hasQuote, Literal(f["has_quote"])))
         g.add((n, ns.evidence, Literal(f["evidence"])))
         g.add((n, ns.namesAnEnd, Literal(f["names_an_end"])))
@@ -150,18 +174,24 @@ def run(progress=None) -> dict:
     from pyshacl import validate
     from rdflib import Graph, Namespace, RDF
     if progress:
-        progress("Checking every relation against its quote (rules K1-K5)...")
+        progress("Checking every relation against its quote and the relation types (rules K1-K7)...")
     rows = [(c, features(c)) for c in claims()]
-    g = to_rdf(rows)
+    names_list = names_by_type()
+    g = to_rdf(rows, names_list) + Graph().parse(ONTOLOGY)     # the domain / range table is read by the K6 query
     _, report, _ = validate(g, shacl_graph=Graph().parse(SHAPES), advanced=True, allow_warnings=True)
     sh = Namespace("http://www.w3.org/ns/shacl#")
     issues = defaultdict(list)
+    clashes = []
     for r in report.subjects(RDF.type, sh.ValidationResult):
-        i = int(str(report.value(r, sh.focusNode)).rsplit("claim", 1)[1])
-        issues[i].append({"severity": str(report.value(r, sh.resultSeverity)).rsplit("#", 1)[1],
-                          "rule": str(report.value(r, sh.resultMessage)).split(":", 1)[0],
-                          "message": str(report.value(r, sh.resultMessage)),
-                          })
+        focus = str(report.value(r, sh.focusNode))
+        msg = str(report.value(r, sh.resultMessage))
+        sev = str(report.value(r, sh.resultSeverity)).rsplit("#", 1)[1]
+        if "#name" in focus:                       # K7: a name with several disjoint types
+            clashes.append(dict(names_list[int(focus.rsplit("name", 1)[1])], severity=sev, message=msg))
+            continue
+        i = int(focus.rsplit("claim", 1)[1])
+        issues[i].append({"severity": sev, "rule": msg.split(":", 1)[0], "message": msg,
+                          "shacl_value": str(report.value(r, sh.value) or "")})
     out_rows = []
     for i, (c, f) in enumerate(rows):
         if issues.get(i):
@@ -173,7 +203,11 @@ def run(progress=None) -> dict:
     for r in out_rows:
         for x in r["issues"]:
             by_rule[x["rule"]] += 1
+    if clashes:
+        by_rule["K7 type clash"] = len(clashes)
+    clashes.sort(key=lambda x: x["name"])
     res = {"claims": len(rows), "with_issues": len(out_rows), "by_rule": dict(sorted(by_rule.items())),
+           "type_clashes": clashes,
            "violations": sum(any(x["severity"] == "Violation" for x in r["issues"]) for r in out_rows),
            "warnings": sum(any(x["severity"] == "Warning" for x in r["issues"]) and
                            not any(x["severity"] == "Violation" for x in r["issues"]) for r in out_rows),
@@ -187,7 +221,8 @@ def _detail(issues: list, f: dict) -> list:
     """Add what exactly failed (from the features) to each SHACL result."""
     what = {"K1 numbers": f["missing_numbers"], "K2 species": f["mixups"] + f["missing_species"],
             "K3 evidence": [f["evidence"]]}
-    return [dict(x, value="; ".join(what.get(x["rule"], []))) for x in issues]
+    return [dict({k: v for k, v in x.items() if k != "shacl_value"},
+                 value="; ".join(what.get(x["rule"], [])) or x.get("shacl_value", "")) for x in issues]
 
 
 def checks_dir() -> Path:

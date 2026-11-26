@@ -2099,10 +2099,12 @@ async function renderValidations(name, el) {
       <tr><th style="text-align:left;padding:3px 6px">validation</th><th style="text-align:left;padding:3px 6px">result</th></tr>
       <tr><td style="${cell}">Reproduction of paper results by code</td><td style="${cell}">${reproRes}</td></tr>
       <tr><td style="${cell}">Evidence sentences in the PDFs</td><td style="${cell}">${evRes}</td></tr>
-      <tr><td style="${cell}">Relation rules K1–K5</td><td style="${cell}">${ruRes}</td></tr>
+      <tr><td style="${cell}">Relation rules K1–K7</td><td style="${cell}">${ruRes}${(ru.clashes || []).length ? `; ${ru.clashes.length} type clash(es)` : ""}</td></tr>
     </table>
     ${rp.items.length ? `<details open style="margin-top:6px"><summary><b>Reproduction</b>: every check with the place in the paper it reads</summary>${reproDetail}</details>` : ""}
     ${ev.flagged.length ? `<details style="margin-top:6px"><summary><b>Evidence sentences</b>: the ${ev.flagged.length} quote(s) not fully found in the PDF</summary>${evDetail}</details>` : ""}
+    ${(ru.clashes || []).length ? `<details style="margin-top:6px"><summary><b>K7 type clashes</b>: ${ru.clashes.length} name(s) of this approach used for disjoint entity types</summary>
+      ${ru.clashes.map(c => `<div style="margin:3px 0 0 8px">⚠ <b>${esc(c.name)}</b>: ${Object.keys(c.types).map(esc).join(" and ")}</div>`).join("")}</details>` : ""}
     ${ru.rows.length ? `<details style="margin-top:6px"><summary><b>Relation rules</b>: ${ru.rows.length} relation(s) with a violation or warning</summary>${ruDetail}</details>` : ""}
     <div style="color:var(--muted);font-size:11px;margin-top:4px">Papers of this approach: ${v.papers.length}. Checked ${esc(ev.at || "")}; reproductions ${esc(rp.at || "-")}. 📄 opens the PDF at the page with the sentence highlighted.</div>`;
   el.querySelectorAll(".evLink").forEach(x => x.onclick = e => { e.preventDefault(); openEvidence(evs[+x.dataset.k]); });
@@ -2210,8 +2212,12 @@ async function renderChecks() {
     ${reproHtml}
     ${head("Evidence sentences", "Every sentence the LLM quoted must be in the PDF. New papers: fabricated quotes are dropped before they reach the graph.")}
     ${evHtml}
-    ${head("Relation rules", "K1 numbers and K2 species of a relation must be written in its quotes; K3 weak quote; K4 the quote names neither end; K5 no quote. SHACL rules in shapes/kg_claims.ttl.")}
+    ${head("Relation rules", "K1 numbers and K2 species of a relation must be written in its quotes; K3 weak quote; K4 the quote names neither end; K5 no quote; K6 the entity types at both ends must be allowed for the relation (domain / range in shapes/kg_relations.ttl); K7 one name must not be used for two disjoint entity types. SHACL rules in shapes/kg_claims.ttl.")}
     ${rulesHtml}
+    ${(rules?.type_clashes || []).length ? `<details style="font-size:12px;margin-top:6px"><summary><b>K7 type clashes</b>: ${rules.type_clashes.length} name(s) used for disjoint entity types</summary>
+      ${rules.type_clashes.map(c => `<div style="margin:3px 0 3px 12px">⚠ <b>${esc(c.name)}</b>: ${Object.entries(c.types).map(([t, ids]) =>
+        ids.map(id => `${nodeA(id, t)}`).join(", ")).join(" · ")}</div>`).join("")}
+      <div style="color:var(--muted);margin-left:12px">Merge the two nodes (Merge synonyms) when they are the same thing, or keep both when the papers use the name in two senses.</div></details>` : ""}
     ${head("Generated reactions", "Amine + OH reactions of examples/amine_oh_graph.py: atom, charge and spin balance and the literature rules R1-R7.")}
     ${rxHtml}
     <div id="ckDetail" style="margin-top:10px;border-top:1px solid var(--line, #ddd)"></div>`;

@@ -135,7 +135,10 @@ def approach_validations(name: str) -> dict:
     out["rules"] = {"relations": sum(kg.get("claims_by_paper", {}).get(pid, 0) for pid in papers),
                     "violations": sum(any(i["severity"] == "Violation" for i in r["issues"]) for r in rows),
                     "warnings": sum(all(i["severity"] == "Warning" for i in r["issues"]) for r in rows),
-                    "rows": rows, "at": kg.get("at")}
+                    "rows": rows, "at": kg.get("at"),
+                    # K7: names of this approach's nodes that are used for two disjoint entity types
+                    "clashes": [c for c in kg.get("type_clashes", [])
+                                if any(i in nodes for ids in c["types"].values() for i in ids)]}
     return out
 
 

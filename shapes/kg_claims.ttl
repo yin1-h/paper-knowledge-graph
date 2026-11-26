@@ -28,3 +28,20 @@ ex:K4 a sh:NodeShape ; sh:targetClass ex:Claim ;
 ex:K5 a sh:NodeShape ; sh:targetClass ex:Claim ; 
     sh:property [ sh:severity sh:Warning ; sh:path ex:hasQuote ; sh:hasValue true ;
         sh:message "K5 quote: the relation has no quoted sentence" ] .
+
+# K6: the types at both ends of a relation must be allowed for it (domain / range in shapes/kg_relations.ttl,
+# passed to pySHACL as the ontology graph)
+ex:K6 a sh:NodeShape ; sh:targetClass ex:Claim ; sh:severity sh:Warning ;
+    sh:sparql [
+        sh:message "K6 types: {?value} is not an allowed pair of types for this relation" ;
+        sh:select """PREFIX ex: <urn:paperkg:check#>
+            SELECT $this ?value WHERE {
+                $this ex:relation ?r ; ex:sourceType ?s ; ex:targetType ?t .
+                ?spec ex:relationName ?r .
+                FILTER (NOT EXISTS { ?spec ex:domainType ?s } || NOT EXISTS { ?spec ex:rangeType ?t })
+                BIND (CONCAT(?s, " -> ", ?t) AS ?value) }""" ] .
+
+# K7: one name, one entity type (the types are disjoint; "concept" and "keyword" are not counted)
+ex:K7 a sh:NodeShape ; sh:targetClass ex:Name ;
+    sh:property [ sh:severity sh:Warning ; sh:path ex:entityType ; sh:maxCount 1 ;
+        sh:message "K7 type clash: the same name is used for disjoint entity types" ] .

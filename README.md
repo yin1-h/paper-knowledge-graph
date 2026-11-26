@@ -534,7 +534,8 @@ knowledge base (after a confirmation). Results are kept in `<project>/.paperkg/c
 - **Relation rules** (`kg_rules.py`, SHACL shapes in `shapes/kg_claims.ttl`): every relation with its quotes as an
   RDF claim. K1 the numbers of a result / condition / metric and K2 the chemical formulas of its ends must be written
   in its quotes (K2 also names look-alike mix-ups such as HO2 for OH); K3 weak quote; K4 the quote names neither end
-  (info); K5 no quote.
+  (info); K5 no quote; K6 the entity types at both ends must be allowed for the relation (domain / range of the 14
+  relation types in `shapes/kg_relations.ttl`); K7 one name must not be used for two disjoint entity types.
 - **Reproduced results** (`examples/verify_reactions.py`, `examples/reproduce*.py`, specs in
   `examples/verify_specs/`): results of papers recomputed by code from the data the paper prints, one entry per
   approach of the literature layer, also shown as badges in the 🧭 Approaches tab (✓ reproduced, ⚠ reproduced and

@@ -1,0 +1,50 @@
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix ex:   <urn:paperkg:check#> .
+@prefix kg:   <https://paperkg.local/schema#> .
+
+# The small ontology the relation rules K6 and K7 read (kg_rules.py passes it to pySHACL as the ontology graph).
+#
+# K6: for each of the 14 relation types of the extraction (extractor.RELATION_TYPES), the entity types allowed at
+# its start (ex:domainType) and at its end (ex:rangeType). Lists, not single classes, because the extraction's types
+# are coarse ("concept" is a catch-all); the lists follow the relation's definition and the combinations that are
+# meaningful in the papers. Written as data so that one SPARQL constraint (shapes/kg_claims.ttl) checks all of them.
+#
+# K7: the entity types are pairwise disjoint (a name is a method or a theory, not both); "concept" (the catch-all)
+# and "keyword" overlap with everything and are left out.
+
+ex:based_on ex:relationName "based_on" ; rdfs:comment "A is based on B" ;
+    ex:domainType "method", "theory" ; ex:rangeType "method", "theory" .
+ex:improves_on ex:relationName "improves_on" ; rdfs:comment "A improves on B" ;
+    ex:domainType "method" ; ex:rangeType "method" .
+ex:outperforms ex:relationName "outperforms" ; rdfs:comment "A outperforms B" ;
+    ex:domainType "method" ; ex:rangeType "method" .
+ex:compared_with ex:relationName "compared_with" ; rdfs:comment "A is compared with B (like with like)" ;
+    ex:domainType "method", "theory", "material", "result" ; ex:rangeType "method", "theory", "material", "result" .
+ex:applied_to ex:relationName "applied_to" ; rdfs:comment "A is applied to task B (or to a material, a dataset)" ;
+    ex:domainType "method", "theory", "concept" ; ex:rangeType "task", "material", "dataset", "concept" .
+ex:evaluated_on ex:relationName "evaluated_on" ; rdfs:comment "A is evaluated on dataset B" ;
+    ex:domainType "method" ; ex:rangeType "dataset" .
+ex:measured_by ex:relationName "measured_by" ; rdfs:comment "A is measured by metric B" ;
+    ex:domainType "method", "result", "task", "concept", "material" ; ex:rangeType "metric" .
+ex:part_of ex:relationName "part_of" ; rdfs:comment "A is part of B" ;
+    ex:domainType "method", "task", "concept", "material", "theory", "dataset" ;
+    ex:rangeType "method", "task", "concept", "material", "theory" .
+ex:uses ex:relationName "uses" ; rdfs:comment "A uses B (material, tool, component)" ;
+    ex:domainType "method", "theory", "task", "concept" ;
+    ex:rangeType "method", "concept", "material", "dataset", "metric", "theory", "condition" .
+ex:achieves ex:relationName "achieves" ; rdfs:comment "A achieves result B" ;
+    ex:domainType "method", "task", "material", "concept", "theory" ; ex:rangeType "result" .
+ex:under_condition ex:relationName "under_condition" ; rdfs:comment "A holds under condition B" ;
+    ex:domainType "method", "result", "dataset", "metric", "theory", "task", "material", "concept" ;
+    ex:rangeType "condition" .
+ex:addresses_problem ex:relationName "addresses_problem" ; rdfs:comment "method A addresses (answers) problem / task B" ;
+    ex:domainType "method" ; ex:rangeType "task" .
+ex:grounded_in ex:relationName "grounded_in" ; rdfs:comment "method A is grounded in theory B" ;
+    ex:domainType "method" ; ex:rangeType "theory", "concept" .
+ex:explains ex:relationName "explains" ; rdfs:comment "theory A explains problem / phenomenon B" ;
+    ex:domainType "theory", "concept" ; ex:rangeType "task", "concept", "result" .
+
+# K7: disjoint entity types (documentation of what the maxCount-1 rule on ex:entityType enforces)
+[] a owl:AllDisjointClasses ;
+    owl:members ( kg:Method kg:Theory kg:Task kg:Dataset kg:Metric kg:Result kg:Material kg:Condition ) .
