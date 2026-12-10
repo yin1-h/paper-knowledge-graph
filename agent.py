@@ -17,7 +17,7 @@ import threading
 import embed
 import graphrag
 import llm_local
-from extractor import RELATION_TYPES, generate_text
+from extractor import RELATION_TYPES, generate_text, last_model
 
 LIMITS = {  # the local model reads slowly on the CPU, so it gets less material
     "local": {"chunks": 6, "chars": 900, "paths": 15},
@@ -78,13 +78,14 @@ def build_context(question, engine):
 
 
 def _generate(engine, messages, on_token=None, max_tokens=600):
+    """Returns (answer text, the exact model that wrote it)."""
     if engine == "local":
-        return llm_local.chat(messages, max_tokens=max_tokens, on_token=on_token)
+        return llm_local.chat(messages, max_tokens=max_tokens, on_token=on_token), llm_local.model_id()
     system = next((m["content"] for m in messages if m["role"] == "system"), "")
     text = generate_text(messages[-1]["content"], system=system)
     if on_token:
         on_token(text)
-    return text
+    return text, last_model()
 
 
 def summarize_stream(question: str, engine: str = "local"):
@@ -93,7 +94,7 @@ def summarize_stream(question: str, engine: str = "local"):
         yield {"type": "status", "text": "PaperQA2 is checking every passage with the LLM, then answering (1-2 minutes)..."}
         import deep
         text = _clean_citations(deep.answer(question), 10)
-        yield {"type": "done", "answer": text, "uncited": _uncited(text)}
+        yield {"type": "done", "answer": text, "uncited": _uncited(text), "model": last_model()}
         return
     if engine == "local" and not llm_local.available():
         yield {"type": "status", "text": "First use: downloading the local model (about 2 GB, only once)..."}
@@ -118,10 +119,10 @@ def summarize_stream(question: str, engine: str = "local"):
         elif kind == "err":
             raise value
         else:
-            text = value
+            text, model = value
             break
     text = _clean_citations(_auto_cite(text, chunks), len(chunks))
-    yield {"type": "done", "answer": text, "uncited": _uncited(text)}
+    yield {"type": "done", "answer": text, "uncited": _uncited(text), "model": model}
 
 
 def _sentences(text: str) -> list:

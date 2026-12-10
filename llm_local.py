@@ -27,6 +27,11 @@ def model_path() -> Path:
     return Path("models") / f"qwen2.5-{_choice()}" / filename
 
 
+def model_id() -> str:
+    """The exact local model, for provenance: "local/" + the GGUF file (e.g. local/qwen2.5-3b-instruct-q4_k_m.gguf)."""
+    return "local/" + model_path().name
+
+
 def available() -> bool:
     return model_path().exists()
 

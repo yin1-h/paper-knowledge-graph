@@ -207,7 +207,7 @@ def _steps(m):
 
 def _atomize(pid, paper, methods, on_status=lambda text: None) -> list:
     """Atomize the given methods of a paper in one LLM request and store each; returns the stored results."""
-    from extractor import complete
+    from extractor import complete, last_model
     init_table()
     evidence, ids, missing = [], {}, [{} for _ in methods]
     for k, m in enumerate(methods):
@@ -274,6 +274,7 @@ def _atomize(pid, paper, methods, on_status=lambda text: None) -> list:
     on_status(f"Atomizing {len(methods)} method(s) of {paper['title'][:50]} ({len(evidence)} evidence sentences)")
     out = json.loads(complete([{"role": "user", "content": prompt}], "layer", SCHEMA, timeout_s=600,
                               reasoning="medium", label=f"atoms {paper['title'][:60]}"))
+    model = last_model()   # provenance of the operations (atoms) and data items
     known = {e["id"]: e for e in evidence}
     got = {x["method"]: x for x in out["methods"]}
     results = []
@@ -281,7 +282,7 @@ def _atomize(pid, paper, methods, on_status=lambda text: None) -> list:
         o = got.get(k) or {"data": [], "steps": []}
         by_step = {s["step"]: s["atoms"] for s in o["steps"]}
         used = set()
-        res = {"version": VERSION, "paper_id": pid, "paper": paper["title"], "method": m["name"],
+        res = {"version": VERSION, "paper_id": pid, "paper": paper["title"], "method": m["name"], "model": model,
                "data": list(o["data"]), "missing": list(missing[k - 1].values()), "steps": []}
         for i, step in enumerate(_steps(m), 1):
             atoms = []
@@ -360,11 +361,16 @@ def get(pid, method):
                            (pid, method)).fetchone() or \
             conn.execute("SELECT json FROM method_atoms WHERE paper_id=? AND instr(lower(method), lower(?)) > 0",
                          (pid, method)).fetchone()   # part of the name (MCP clients)
-    return json.loads(row[0]) if row else None
+    if not row:
+        return None
+    d = json.loads(row[0])
+    d["model"] = d.get("model") or "unknown"   # atoms built before models were recorded
+    return d
 
 
 def listing() -> list:
-    """Which methods have an atomic layer: [{"paper_id", "paper", "method", "atoms", "inferred", "created_at"}]."""
+    """Which methods have an atomic layer: [{"paper_id", "paper", "method", "atoms", "inferred", "created_at",
+    "model"}]."""
     init_table()
     with kb._connect() as conn:
         rows = conn.execute("SELECT json, created_at FROM method_atoms ORDER BY created_at DESC").fetchall()
@@ -373,7 +379,8 @@ def listing() -> list:
         d = json.loads(r[0])
         atoms = [a for s in d["steps"] for a in s["atoms"]]
         out.append({"paper_id": d["paper_id"], "paper": d["paper"], "method": d["method"], "atoms": len(atoms),
-                    "inferred": sum(a["basis"] == "inferred" for a in atoms), "created_at": r[1]})
+                    "inferred": sum(a["basis"] == "inferred" for a in atoms), "created_at": r[1],
+                    "model": d.get("model") or "unknown"})
     return out
 
 

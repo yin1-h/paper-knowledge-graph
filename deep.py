@@ -97,7 +97,9 @@ def answer(question: str) -> str:
     candidates = extractor.candidate_models("deep")  # DEEP_MODEL, then FALLBACK_MODELS
     for i, name in enumerate(candidates):
         try:
-            return _to_numbers(asyncio.run(_answer(question, chunks, name)))
+            text = _to_numbers(asyncio.run(_answer(question, chunks, name)))
+            extractor.record_model(name)   # provenance: the candidate that answered (agent.py reads it)
+            return text
         except Exception as e:
             if not ("RateLimit" in type(e).__name__ or "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e)):
                 raise

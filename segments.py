@@ -43,14 +43,16 @@ from collections import Counter
 
 import kb
 import structure
-from extractor import PAPER_ROLES
+from extractor import PAPER_ROLES, UNKNOWN, last_model, model_of
 
 VERSION = 7            # 7: approaches are families, at most 25; 6: neutral prompt (no domain examples), basis described / inferred; 5: approaches are algorithm families for the project's goal (its research question);
                        # 4: approaches (with roles per approach) and unneeded sections; 3 had topics
 GROUP_SIZE = 15        # papers per LLM request
 INTRO_CHARS = 12000    # an introduction is sent in full up to this length (median about 4500 characters)
-MAX_APPROACHES = 25    # approaches of a project (15 was filled by the first groups; later papers got none)
+# no limit on the approaches of a project: a limit (15, then 25) was filled by the first papers, and approaches later
+# papers describe or mention found no room; the algorithm pool should hold all of them. The prompt keeps them families
 ROLE_LIST = list(PAPER_ROLES)
+RULES = "rules (no LLM)"   # "model" of labels made by rules only
 
 SKIP = {"doco:Bibliography", "doco:FrontMatter", "doco:BackMatter", "deo:Acknowledgements",
         "deo:AuthorContribution", "deo:ExternalResourceDescription", "deo:SupplementaryInformationDescription"}
@@ -84,6 +86,11 @@ def init_table():
             conn.execute("ALTER TABLE segment_approaches ADD COLUMN stage TEXT")
         if "basis" not in cols:   # "described": a library sentence describes the procedure; "inferred": the model
             conn.execute("ALTER TABLE segment_approaches ADD COLUMN basis TEXT")   # inferred it from mechanisms etc.
+        # provenance: the exact LLM that named an approach / a stage / chose an evidence sentence (NULL: stored
+        # before models were recorded, shown as "unknown")
+        for table in ("segment_approaches", "segment_stages"):
+            if "model" not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN model TEXT")
         conn.execute("CREATE TABLE IF NOT EXISTS segments_pending (file_hash TEXT PRIMARY KEY, json TEXT)")
         # the sentences an approach comes from: kind "defines" (a sentence that describes or names the algorithm)
         # or "serves" (a sentence of a paper that shows how the paper serves the approach); paper_key is the paper
@@ -91,6 +98,8 @@ def init_table():
         # sentence number in it (structure.py)
         conn.execute("CREATE TABLE IF NOT EXISTS approach_evidence (approach TEXT, paper_key TEXT, kind TEXT, "
                      "para INTEGER, sent INTEGER, text TEXT, PRIMARY KEY (approach, paper_key, kind, para, sent))")
+        if "model" not in {r[1] for r in conn.execute("PRAGMA table_info(approach_evidence)")}:
+            conn.execute("ALTER TABLE approach_evidence ADD COLUMN model TEXT")
 
 
 def get(pid):
@@ -104,15 +113,16 @@ def get(pid):
 def approaches():
     init_table()
     with kb._connect() as conn:
-        return [dict(r) for r in conn.execute("SELECT name, description, stage, basis FROM segment_approaches "
-                                              "ORDER BY rowid")]
+        return [{**dict(r), "model": r["model"] or UNKNOWN} for r in conn.execute(
+            "SELECT name, description, stage, basis, model FROM segment_approaches ORDER BY rowid")]
 
 
 def stages():
-    """The pipeline stages of the project in order: [{"name", "description", "position"}]."""
+    """The pipeline stages of the project in order: [{"name", "description", "position", "model"}]."""
     init_table()
     with kb._connect() as conn:
-        return [dict(r) for r in conn.execute("SELECT name, description, position FROM segment_stages ORDER BY position")]
+        return [{**dict(r), "model": r["model"] or UNKNOWN} for r in conn.execute(
+            "SELECT name, description, position, model FROM segment_stages ORDER BY position")]
 
 
 STAGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["stages", "assign"], "properties": {
@@ -152,6 +162,9 @@ def assign_stages(on_status=lambda text: None) -> int:
                                        (f" [stage: {a['stage']}]" if a.get("stage") in names else "") for a in apps))
     on_status(f"Arranging {len(apps)} approaches into pipeline stages (1 LLM request)...")
     out = json.loads(generate_text(prompt, json_schema=STAGE_SCHEMA, timeout_ms=180_000, task="layer"))
+    used = last_model()
+    # existing stages keep the model that named them; a stored "unknown" stays NULL
+    old_model = {s["name"]: (s["model"] if s["model"] != UNKNOWN else None) for s in old}
     new_stages = [s for s in out["stages"] if s["name"].strip()]
     order = [s["name"] for s in old] + [s["name"] for s in new_stages if s["name"] not in names]
     desc = {s["name"]: s["description"] for s in old} | {s["name"]: s["description"] for s in new_stages
@@ -160,8 +173,9 @@ def assign_stages(on_status=lambda text: None) -> int:
     n = 0
     with kb._lock, kb._connect() as conn:
         conn.execute("DELETE FROM segment_stages")
-        conn.executemany("INSERT INTO segment_stages VALUES (?,?,?)",
-                         [(name, desc.get(name, ""), i + 1) for i, name in enumerate(order)])
+        conn.executemany("INSERT INTO segment_stages (name, description, position, model) VALUES (?,?,?,?)",
+                         [(name, desc.get(name, ""), i + 1, old_model[name] if name in old_model else used)
+                          for i, name in enumerate(order)])
         for a in out["assign"]:
             if a["stage"] in valid and any(t["name"] == a["approach"] for t in todo):
                 conn.execute("UPDATE segment_approaches SET stage=? WHERE name=?", (a["stage"], a["approach"]))
@@ -405,8 +419,8 @@ def label_group(group, structs, rules, title_of, on_status=lambda text: None, st
         "mention as alternatives. Use the existing approaches below where they fit; add one (new_approaches: short "
         "name, one-sentence description of the procedure) only when none fits. An approach is a FAMILY: variants of "
         "the same procedure (other parameters, levels of theory, input data or target property) belong to one "
-        "approach, not to one each. Leave room for the procedures of later papers. Usually 5-15, at most "
-        f"{MAX_APPROACHES} in all. For every new approach give as evidence the ids [Pn.a.b] of 1-4 sentences below "
+        "approach, not to one each. There is no limit on the number: every algorithm family these papers describe "
+        "or mention belongs in the pool. For every new approach give as evidence the ids [Pn.a.b] of 1-4 sentences below "
         "that describe or name this procedure (prefer sentences that cite the works using it); an approach without "
         "such a sentence is not added. basis: \"described\" when at least one of these sentences describes the "
         "procedure being run (what it takes, what it does, what it yields), \"inferred\" when the sentences only "
@@ -437,19 +451,20 @@ def label_group(group, structs, rules, title_of, on_status=lambda text: None, st
         "\n" + "\n".join(lines))
     on_status(f"Finding the approaches and labelling the sections of {len(group)} papers (1 LLM request)...")
     out = json.loads(generate_text(prompt, json_schema=SCHEMA, timeout_ms=300_000, task="layer"))
+    used = last_model()   # provenance of the approaches, labels and evidence sentences of this request
     names = {t["name"] for t in vocab}
     valid = lambda ids: [sids[x.strip(" []")] for x in ids if x.strip(" []") in sids]
     # a new approach needs at least one real sentence behind it
     new = [t for t in out["new_approaches"] if t["name"] and t["name"] not in names and valid(t.get("evidence", []))]
-    new = new[:max(0, MAX_APPROACHES - len(vocab))]
     if new:
         with kb._lock, kb._connect() as conn:
-            conn.executemany("INSERT OR IGNORE INTO segment_approaches (name, description, basis) VALUES (?,?,?)",
-                             [(t["name"], t["description"], t.get("basis") or "inferred") for t in new])
+            conn.executemany("INSERT OR IGNORE INTO segment_approaches (name, description, basis, model) "
+                             "VALUES (?,?,?,?)",
+                             [(t["name"], t["description"], t.get("basis") or "inferred", used) for t in new])
     known = names | {t["name"] for t in new}
     keep = lambda xs: [x for x in dict.fromkeys(xs) if x in known]
-    result = {key: {"roles": [], "approaches": {}, "units": {}} for key in group}
-    rows = [(t["name"], key, "defines", n, k, text) for t in new for key, n, k, text in valid(t["evidence"])]
+    result = {key: {"roles": [], "approaches": {}, "units": {}, "model": used} for key in group}
+    rows = [(t["name"], key, "defines", n, k, text, used) for t in new for key, n, k, text in valid(t["evidence"])]
     for p in out["papers"]:
         if 0 <= p["p"] < len(group):
             paper = result[group[p["p"]]]
@@ -458,11 +473,15 @@ def label_group(group, structs, rules, title_of, on_status=lambda text: None, st
                 if a["approach"] in known:
                     paper["approaches"].setdefault(a["approach"], [])
                     paper["approaches"][a["approach"]] = list(dict.fromkeys(paper["approaches"][a["approach"]] + a["roles"]))
-                    rows += [(a["approach"], key, "serves", n, k, text) for key, n, k, text in valid(a.get("evidence", []))
+                    rows += [(a["approach"], key, "serves", n, k, text, used)
+                             for key, n, k, text in valid(a.get("evidence", []))
                              if key == group[p["p"]]]   # only the paper's own sentences
-    with kb._lock, kb._connect() as conn:   # the papers of this group were labelled again: their sentences too
-        conn.executemany("DELETE FROM approach_evidence WHERE paper_key=?", [(key,) for key in group])
-        conn.executemany("INSERT OR IGNORE INTO approach_evidence VALUES (?,?,?,?,?,?)", rows)
+    # the papers of this group were labelled again: their "serves" sentences too. "defines" sentences stay: they
+    # define approaches that stay in the vocabulary (and discover.recommended reads the works they cite)
+    with kb._lock, kb._connect() as conn:
+        conn.executemany("DELETE FROM approach_evidence WHERE paper_key=? AND kind='serves'", [(key,) for key in group])
+        conn.executemany("INSERT OR IGNORE INTO approach_evidence (approach, paper_key, kind, para, sent, text, model) "
+                         "VALUES (?,?,?,?,?,?,?)", rows)
     for s in out["sections"]:
         if not 0 <= s["p"] < len(group):
             continue
@@ -495,8 +514,10 @@ def _merge(rules, got):
     for r in units.values():   # a section the LLM left out serves the paper's roles
         if got and r["how"] == "llm" and not r["roles"]:
             r["roles"] = got["roles"]
+    # model: the LLM that labelled the paper; RULES when only the rule labels are there (no LLM answer yet)
     return {"version": VERSION, "complete": bool(got), "roles": (got or {}).get("roles", []),
-            "approaches": (got or {}).get("approaches", {}), "units": units}
+            "approaches": (got or {}).get("approaches", {}), "units": units,
+            "model": ((got or {}).get("model") or UNKNOWN) if got else RULES}
 
 
 def _run(groups, structs, rules, title_of, on_status, statements):
@@ -519,11 +540,12 @@ def label_all(on_status=lambda text: None, llm=True) -> dict:
     on the next run."""
     init_table()
     _reset_outdated()
-    todo, structs, rules = [], {}, {}
+    todo, structs, rules, old = [], {}, {}, {}
     for p in kb.list_papers():
         seg = get(p["id"])
         if seg and (seg.get("complete") or not llm):
             continue
+        old[p["id"]] = seg
         st = kb.get_structure(p["id"])
         if not st or not st.get("sections"):
             continue
@@ -539,6 +561,8 @@ def label_all(on_status=lambda text: None, llm=True) -> dict:
         labelled, c = _run(paper_groups(todo), structs, rules, titles.get, on_status, True)
         counts.update(c)
     for pid in todo:
+        if pid not in labelled and (old.get(pid) or {}).get("approaches"):
+            continue   # labelled before, asked again (relabel_all) and the request failed: the labels stay
         _store(pid, _merge(rules[pid], labelled.get(pid)))
     if llm and labelled:
         _stages_quietly(on_status)
@@ -551,6 +575,32 @@ def _stages_quietly(on_status):
         assign_stages(on_status)
     except Exception as e:
         print(f"Approach stages not assigned ({type(e).__name__}: {str(e)[:150]})")
+
+
+def relabel_all() -> int:
+    """Have label_all read every paper again, with the current approaches as the vocabulary (for example after
+    the limit on approaches was dropped: approaches the papers mention that found no room before). The labels stay until
+    their new request succeeds. Returns the number of papers marked."""
+    init_table()
+    n = 0
+    for p in kb.list_papers():
+        seg = get(p["id"])
+        if seg and seg.get("complete"):
+            seg["complete"] = False
+            _store(p["id"], seg)
+            n += 1
+    return n
+
+
+def without_method() -> list:
+    """Approaches no paper of the project offers a method for (no paper has the role "method" for them): the
+    algorithm pool knows of them from the papers' sentences, but has nothing to run yet."""
+    has = set()
+    for p in kb.list_papers():
+        for name, roles in ((get(p["id"]) or {}).get("approaches") or {}).items():
+            if "method" in roles:
+                has.add(name)
+    return [a["name"] for a in approaches() if a["name"] not in has]
 
 
 def label_files(items, on_status=lambda text: None) -> dict:
@@ -654,7 +704,8 @@ def evidence(approach=None) -> list:
         out.append({"approach": r["approach"], "kind": r["kind"], "paper_id": r["paper_key"],
                     "paper": in_kb[r["paper_key"]], "section": (sec or {}).get("title", ""),
                     "page": (min(x["page"] for x in para["parts"]) + 1) if para and para.get("parts") else None,
-                    "paragraph": r["para"], "sentence": r["sent"], "text": r["text"], "cites": cites})
+                    "paragraph": r["para"], "sentence": r["sent"], "text": r["text"], "cites": cites,
+                    "model": r.get("model") or UNKNOWN})
     return out
 
 
@@ -701,7 +752,7 @@ def for_paper(pid) -> dict | None:
         by_section.setdefault(r["section"], []).append({"key": key, "roles": r["roles"], "approaches": r["approaches"],
                                                         "how": r["how"], "paras": r["paras"]})
     return {"roles": seg["roles"], "approaches": seg["approaches"], "complete": seg.get("complete", False),
-            "sections": by_section}
+            "sections": by_section, "model": model_of(seg)}
 
 
 def concept_labels(pid) -> dict:
@@ -734,7 +785,7 @@ def matrix() -> dict:
     """The approach x role table and the algorithm pool: per approach its description, per role the papers that
     play it for this approach, and the methods, datasets and metrics whose mentions lie in its sections."""
     rows = {a["name"]: {"name": a["name"], "description": a["description"], "stage": a.get("stage"),
-                        "basis": a.get("basis") or "inferred", "papers": {r: [] for r in ROLE_LIST},
+                        "basis": a.get("basis") or "inferred", "model": a["model"], "papers": {r: [] for r in ROLE_LIST},
                         **{v: Counter() for v in POOL_TYPES.values()}} for a in approaches()}
     with kb._connect() as conn:
         types = {r["id"]: (r["type"], r["label"]) for r in conn.execute("SELECT id, type, label FROM nodes")}
@@ -745,7 +796,7 @@ def matrix() -> dict:
         for name, roles in seg["approaches"].items():
             for role in roles:
                 if name in rows and role in rows[name]["papers"]:
-                    rows[name]["papers"][role].append({"id": p["id"], "title": p["title"]})
+                    rows[name]["papers"][role].append({"id": p["id"], "title": p["title"], "model": model_of(seg)})
         for ref, lab in concept_labels(p["id"]).items():
             kind, label = types.get(ref, (None, None))
             if kind in POOL_TYPES:
@@ -785,8 +836,8 @@ def approach_nodes() -> dict:
                 if name in names:
                     nodes.setdefault(ref, set()).add(name)
     order = {a["name"]: i for i, a in enumerate(apps)}
-    return {"approaches": [{"name": a["name"], "stage": a.get("stage"), "basis": a.get("basis") or "inferred"}
-                           for a in apps],
+    return {"approaches": [{"name": a["name"], "stage": a.get("stage"), "basis": a.get("basis") or "inferred",
+                            "model": a["model"]} for a in apps],
             "nodes": {k: sorted(v, key=order.get) for k, v in nodes.items()}}
 
 

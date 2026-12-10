@@ -139,6 +139,9 @@ def _candidates(names):
     return sorted(pairs, key=lambda p: -p[2])[:MAX_CANDIDATES]
 
 
+UNKNOWN = "unknown"         # model of merges stored before models were recorded
+RULE = "acronym rule (no LLM)"
+
 LLM_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["groups"], "properties": {"groups": {
     "type": "array", "description": "Only groups of 2 or more names that refer to exactly the same thing",
     "items": {"type": "object", "additionalProperties": False, "required": ["type", "canonical", "names"],
@@ -163,7 +166,11 @@ def _llm_groups(names, hint_pairs, descriptions):
               "Only group names of the same type. For each group give the best canonical name: the most common full "
               "form, with a well-known acronym in parentheses if one exists, e.g. 'Long Short-Term Memory (LSTM)'.\n\n"
               "Candidate pairs (hints only, may be wrong):\n" + hints + "\n\nAll names:\n" + listing)
-    return json.loads(generate_text(prompt, json_schema=LLM_SCHEMA, timeout_ms=180_000, task="canon"))["groups"]
+    from extractor import last_model
+    groups = json.loads(generate_text(prompt, json_schema=LLM_SCHEMA, timeout_ms=180_000, task="canon"))["groups"]
+    for grp in groups:
+        grp["model"] = last_model()   # provenance of the merge
+    return groups
 
 
 VERIFY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["answers"], "properties": {"answers": {
@@ -223,7 +230,7 @@ def _synonym_graph(names, counts, log, descriptions):
             for grp in keep:
                 ids = [pos[_key(grp["type"], n)] for n in grp["names"] if _key(grp["type"], n) in pos]
                 for a, b in zip(ids, ids[1:]):
-                    g.add_edge(a, b, how="LLM", canonical=grp["canonical"])
+                    g.add_edge(a, b, how="LLM", canonical=grp["canonical"], model=grp.get("model") or "")
             decided = True
         except Exception as e:
             log(f"LLM canonical mapping not available ({type(e).__name__}); merged by the acronym rule only")
@@ -293,8 +300,12 @@ def canonicalize(metas: list, log=print) -> list:
         canonical = _pick_canonical(members, g, comp, counts, existing_keys)
         for t, n in members:
             mapping[_key(t, n)] = canonical[1]
+        # provenance: the LLM that decided the merge (the verifying request may have used another model only on
+        # a fallback; the grouping request is recorded), or RULE for the acronym rule alone
+        models = {d.get("model") or UNKNOWN for _, _, d in g.subgraph(comp).edges(data=True) if d.get("how") == "LLM"}
         merges.append({"type": canonical[0], "canonical": canonical[1],
-                       "aliases": [m[1] for m in members if m != canonical]})
+                       "aliases": [m[1] for m in members if m != canonical],
+                       "model": ", ".join(sorted(models)) if models else RULE})
         # Spellings that are already nodes in the graph are merged into the canonical node
         for m in members:
             if m != canonical and _key(*m) in existing_keys:
@@ -310,15 +321,32 @@ def merge_existing(log=print) -> list:
     return canonicalize([], log)
 
 
+def init_table():
+    """Provenance column of the aliases table (older knowledge bases: NULL = merged before models were recorded)."""
+    with kb._lock, kb._connect() as conn:
+        if "model" not in {r[1] for r in conn.execute("PRAGMA table_info(aliases)")}:
+            conn.execute("ALTER TABLE aliases ADD COLUMN model TEXT")
+
+
 def _save_aliases(merges):
+    init_table()
     with kb._lock, kb._connect() as conn:
         for m in merges:
             for a in m["aliases"]:
-                conn.execute("INSERT OR REPLACE INTO aliases VALUES (?,?,?,?)",
-                             (m["type"], kb.norm(a), a, m["canonical"]))
+                conn.execute("INSERT OR REPLACE INTO aliases (type, alias_norm, alias, canonical, model) "
+                             "VALUES (?,?,?,?,?)", (m["type"], kb.norm(a), a, m["canonical"], m.get("model")))
 
 
 def aliases_of(node_type: str, label: str) -> list:
     with kb._connect() as conn:
         return [r["alias"] for r in conn.execute(
             "SELECT alias FROM aliases WHERE type=? AND canonical=?", (node_type, label))]
+
+
+def aliases_with_models(node_type: str, label: str) -> list:
+    """[{"alias", "model"}]: the names merged into this node and the model that decided each merge."""
+    cols = {r[1] for r in kb._connect().execute("PRAGMA table_info(aliases)")}
+    model = "model" if "model" in cols else "NULL AS model"   # an older knowledge base opened read-only (MCP)
+    with kb._connect() as conn:
+        return [{"alias": r["alias"], "model": r["model"] or UNKNOWN} for r in conn.execute(
+            f"SELECT alias, {model} FROM aliases WHERE type=? AND canonical=?", (node_type, label))]

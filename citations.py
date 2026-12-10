@@ -373,7 +373,9 @@ def classify(title: str, refs: list, claims_of=lambda ref: []) -> int:
               "sentence says so; use obtainsBackgroundFrom or citesAsRelated when it is only mentioned. When the "
               "cited paper's findings are listed and the sentence supports, confirms, disputes, uses or discusses one "
               "of them, give its number as claim (else -1).\n\n" + "\n".join(lines))
+    from extractor import last_model
     out = json.loads(generate_text(prompt, json_schema=TYPE_SCHEMA, timeout_ms=180_000, task="cito"))["statements"]
+    used = last_model()   # provenance of the CiTO types and claim links
     typed = 0
     for t in out:
         if not (0 <= t["n"] < len(todo) and 0 <= t["k"] < len(todo[t["n"]]["contexts"])):
@@ -382,6 +384,7 @@ def classify(title: str, refs: list, claims_of=lambda ref: []) -> int:
         c["cito"] = list(dict.fromkeys(x for x in t["cito"] if x in CITO))[:2]
         found = claims.get(t["n"]) or []
         c["claim"] = {"n": t["claim"], "text": found[t["claim"]]} if 0 <= t["claim"] < len(found) else None
+        c["cito_model"] = used
         typed += 1
     for r in todo:  # the reference's types: all its sentences' types, the most frequent first
         counts = {}
@@ -431,7 +434,7 @@ def annotate(path, meta: dict, on_status=lambda text: None, llm=True, struct=Non
             for c in r["contexts"]:
                 prev = old.get(_norm(c["text"]))
                 if prev:
-                    c.update({k: prev[k] for k in ("cito", "claim") if k in prev})
+                    c.update({k: prev[k] for k in ("cito", "claim", "cito_model") if k in prev})
                     kept += 1
             counts = {}
             for c in r["contexts"]:
@@ -452,6 +455,8 @@ def annotate(path, meta: dict, on_status=lambda text: None, llm=True, struct=Non
         if any(r.get("contexts") for r in refs):
             on_status("Typing citing sentences with CiTO (1 LLM request)...")
             classify(meta.get("title") or "", refs, claims_of)
+            from extractor import last_model
+            meta["cito_model"] = last_model()   # provenance of this paper's CiTO types
         meta["cito_done"] = True
         meta["cito_version"] = CITO_VERSION
     return meta

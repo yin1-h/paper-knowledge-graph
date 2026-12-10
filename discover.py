@@ -42,6 +42,7 @@ import requests
 
 import embed
 import kb
+from extractor import last_model
 import metadata
 
 TIMEOUT = 20
@@ -601,8 +602,10 @@ def _pick(question, shortlist, readings=()):
               f"Question: {question}\n"
               + "".join(f"Possible concrete reading: {r}\n" for r in readings)
               + "\nCandidates:\n" + "\n".join(lines))
+    from extractor import last_model
     picks = json.loads(generate_text(prompt, json_schema=PICK_SCHEMA, timeout_ms=120_000, task="answer"))["picks"]
-    return [p for p in picks if 0 <= p["n"] < len(shortlist)]
+    used = last_model()
+    return [{**p, "model": used} for p in picks if 0 <= p["n"] < len(shortlist)]
 
 
 def key_papers(question: str, year_from=None, on_status=lambda text: None, trace=None, plan=None) -> dict:
@@ -612,6 +615,7 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None, trace
     boolean queries are searched as well."""
     question = question.strip()
     notes = []
+    models = {}   # provenance: the model of each LLM step (queries, refine, pick)
     if plan:
         queries = plan["short"]
         notes.append("Searched with the question template (its concepts, ontology names and synonyms)")
@@ -619,6 +623,7 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None, trace
         on_status("Writing search queries (1 LLM request)...")
         try:
             queries = _queries(question)
+            models["queries"] = last_model()
         except Exception as e:
             queries, notes = [], [f"Search queries not expanded ({type(e).__name__}); searched the question only"]
     queries = list(dict.fromkeys([question] + _named(question) + queries))[:8]
@@ -647,6 +652,7 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None, trace
     try:
         top = sorted(items, key=lambda i: -i["relevance"])[:15]
         readings, more = _refine(question, top, queries)
+        models["refine"] = last_model()
         for k, reading in enumerate(readings):  # each concrete reading is a whole sentence: search it by meaning
             on_status(f"Searching by meaning ({k + 1}/{len(readings)}): {reading[:80]}")
             try:
@@ -697,8 +703,9 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None, trace
         for p in picks:
             item = shortlist[p["n"]]
             if item not in chosen:
-                item["role"], item["why"] = p["role"], p["why"]
+                item["role"], item["why"], item["model"] = p["role"], p["why"], p["model"]
                 chosen.append(item)
+            models["pick"] = p["model"]
     except Exception as e:
         notes.append(f"LLM choice not available ({type(e).__name__}); showing the best-scored papers")
         chosen = shortlist[:8]
@@ -711,7 +718,7 @@ def key_papers(question: str, year_from=None, on_status=lambda text: None, trace
     stats = {"found": len(items), "candidates": len(candidates), "shortlist": len(shortlist),
              "snowball": sum(1 for i in items if "citation snowball" in i["sources"])}
     return {"results": [_public(i) for i in chosen], "queries": queries, "readings": readings,
-            "errors": errors, "notes": notes,
+            "errors": errors, "notes": notes, "models": models,
             "stats": stats}
 
 
@@ -999,47 +1006,85 @@ def list_manual() -> list:
 
 
 RECOMMEND = 30   # papers recommended besides the manual list
+NEW_APPROACH = 2000     # score of a work cited where an approach without a method paper is defined: ranked first
+NEW_PER_APPROACH = 3    # such works per approach
 MIN_METHOD_SCORE = 12   # a work the step cites with a method / data citation, or whose title the gap talks about
 METHOD_CITO = ("usesMethodIn", "usesDataFrom", "extends", "usesConclusionsFrom")
 
 
 def recommended(graph=None, limit=RECOMMEND) -> list:
     """Papers to download next, best first: [{"key", "node", "title", "doi", "year", "url", "score", "reasons",
-    "manual"}]. Sources: the manual-download list (always), and works a key method's step cites while that step
-    has an inferred atom (atoms.py: the detail is missing from the library), ranked by how closely they concern the
-    missing detail. Papers in the project are left out."""
+    "manual", "group", "approaches"}]. Sources: works cited where an approach without a method paper is defined
+    (group "new", first), the manual-download list (group "manual", always), and works a key method's step cites
+    while that step has an inferred atom (atoms.py: the detail is missing from the library), ranked by how closely
+    they concern the missing detail. approaches: the approaches a paper would serve, with their pipeline stage
+    ({"name", "stage", "position", "new"}, in pipeline order). Papers in the project are left out."""
     import json as _json
+    import segments
     graph = graph or kb.get_graph()
     nodes = {n["id"]: n for n in graph["nodes"]}
     recs = {}
 
-    def rec(title, reason, score, doi="", year="", url=""):
+    def rec(title, reason, score, doi="", year="", url="", approaches=(), new=False):
         node = kb.node_id("paper", title)
         n = nodes.get(node)
         if n and n.get("in_kb"):
             return
         r = recs.setdefault(node, {"key": (doi or title).lower(), "node": node, "title": title, "doi": doi,
-                                   "year": str(year or ""), "url": url, "score": 0, "reasons": [], "manual": False})
+                                   "year": str(year or ""), "url": url, "score": 0, "reasons": [], "manual": False,
+                                   "_apps": {}})
         r["score"] += score
         if reason not in r["reasons"]:
             r["reasons"].append(reason)
         r["doi"] = r["doi"] or doi
         r["year"] = r["year"] or str(year or "")
+        for name in approaches:
+            r["_apps"][name] = r["_apps"].get(name, False) or new
 
     for m in list_manual():
         rec(m["title"], f"on the download list: {m['reason']}", 1000, m["doi"], m["year"], m["url"])
         recs[kb.node_id("paper", m["title"])]["manual"] = True
         recs[kb.node_id("paper", m["title"])]["key"] = m["key"]
+    # new approaches first: an approach the papers describe or name, but no paper of the project offers a method for
+    # (segments.without_method) - the works cited by the sentences that define it (in the sentence itself counts
+    # twice, in a neighbouring sentence once), at most NEW_PER_APPROACH per approach
+    from collections import Counter
+    try:
+        missing = set(segments.without_method())
+        cited, info = {}, {}
+        for e in segments.evidence():
+            if e["kind"] != "defines" or e["approach"] not in missing:
+                continue
+            for c in e["cites"]:
+                if c.get("title") and not c["in_kb"]:
+                    cited.setdefault(e["approach"], Counter())[c["title"]] += 2 if c["via"] == "sentence" else 1
+                    info[c["title"]] = c
+        for name, counts in cited.items():
+            for title, weight in counts.most_common(NEW_PER_APPROACH):
+                rec(title, f"new approach for the algorithm pool: {name} (no paper of the project offers its method "
+                           "yet; cited where the papers describe it)",
+                    NEW_APPROACH + 10 * weight, info[title].get("doi") or "", info[title].get("year") or "",
+                    approaches=[name], new=True)
+    except Exception as e:
+        print(f"New-approach recommendations skipped ({type(e).__name__}: {str(e)[:120]})")
     with kb._connect() as conn:
         has_atoms = conn.execute("SELECT 1 FROM sqlite_master WHERE name='method_atoms'").fetchone()
-        rows = conn.execute("SELECT json FROM method_atoms").fetchall() if has_atoms else []
+        rows = conn.execute("SELECT paper_id, json FROM method_atoms").fetchall() if has_atoms else []
     # methodology only: a work is recommended when a key method's step needs it and that step has an inferred atom
     # (its detail is missing). Score: how much of the work's title the missing details and the step talk about
     # (a master-equation solver for "solve the master equation"), more when the step's sentence uses its method
     # or data (CiTO); a generic reference the step merely cites scores little and is left out
     import steptrace
-    for (j,) in rows:
+    labels_of = {}
+    for pid, j in rows:
         d = _json.loads(j)
+        # the approaches of the method: those of the sections its node is mentioned in, else those its paper offers
+        # a method for
+        if pid not in labels_of:
+            labels_of[pid] = segments.concept_labels(pid)
+        own = (labels_of[pid].get(kb.node_id("method", d["method"])) or {}).get("approaches") or []
+        served = (segments.get(pid) or {}).get("approaches") or {}
+        method_apps = list(own) or [a for a, roles in served.items() if "method" in roles]
         gap_text, gap_need = {}, {}
         for st in d["steps"]:
             inferred = [a for a in st["atoms"] if a["basis"] == "inferred"]
@@ -1059,11 +1104,22 @@ def recommended(graph=None, limit=RECOMMEND) -> list:
             need = gap_need.get(w["step"]) or ""
             rec(w["title"], f"details of step {w['step']} of {d['method']}" + (" (the step uses its method)" if typed else "")
                 + (f"; missing: {need[:160]}" if need else ""),
-                score, w.get("doi") or "", w.get("year") or "")
+                score, w.get("doi") or "", w.get("year") or "", approaches=method_apps)
     for n in graph["nodes"]:   # tie-break among methodology papers: how many papers here cite it
         r = recs.get(n["id"])
         if r and not r["manual"] and n["type"] == "paper" and (n.get("kb_citers") or 0) >= 2:
             r["score"] += n["kb_citers"]
             r["reasons"].append(f"cited by {n['kb_citers']} papers of this project")
+    # the stage of each approach (its place in the project's pipeline)
+    stage_of = {a["name"]: a.get("stage") for a in segments.approaches()}
+    pos = {s["name"]: s["position"] for s in segments.stages()}
+    for r in recs.values():
+        apps = r.pop("_apps")
+        r["approaches"] = sorted(({"name": a, "stage": stage_of.get(a) or "", "position": pos.get(stage_of.get(a)),
+                                   "new": new} for a, new in apps.items()),
+                                 key=lambda x: (not x["new"], x["position"] if x["position"] is not None else 999))
+        r["group"] = "new" if any(x["new"] for x in r["approaches"]) else "manual" if r["manual"] else "other"
     out = sorted(recs.values(), key=lambda r: -r["score"])
-    return [r for r in out if r["manual"]] + [r for r in out if not r["manual"]][:limit]
+    # always shown: works of new approaches (first) and the manual list; then the best others
+    first = [r for r in out if r["group"] != "other"]
+    return first + [r for r in out if r["group"] == "other"][:limit]

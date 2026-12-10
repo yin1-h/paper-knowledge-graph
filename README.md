@@ -125,7 +125,7 @@ assistant's own model, so no API key or quota of this program is used.
 | Tool | What the assistant gets |
 |---|---|
 | `list_projects` | your projects and how many papers each has |
-| `list_papers` | title, year, venue, citations, roles, research problem and summary of every paper |
+| `list_papers` | title, year, venue, citations, roles, research problem and summary of every paper, and the model that extracted them |
 | `get_paper` | everything stored about one paper: methods (key idea, steps), contributions, findings, limitations, key references |
 | `find_passages` | the paragraphs that answer a question (same search as "Find passages"), with paper and page |
 | `explore_entity` | a method / task / dataset / concept and all its relations, with the papers that state them |
@@ -135,6 +135,8 @@ assistant's own model, so no API key or quota of this program is used.
 | `method_coverage` | which methods were applied to / evaluated on which tasks and datasets (untried combinations) |
 | `problem_method_map` | which method addresses which problem, which theory it is grounded in, which theory explains which problem: stating papers, evidence sentences, cited works; papers by role |
 
+Generated content in the results carries the exact model that made it (`model`, `llm_model`, `cito_model`,
+`extracted_by`; see "Model provenance").
 There is also a prompt `suggest_research_tasks` that walks the assistant through these tools.
 The tools only read; they work whether or not the program is running and never change its current project.
 
@@ -261,8 +263,8 @@ program after changing it). All requests go through [LiteLLM](https://docs.litel
 model is written as `provider/model`, e.g. `gemini/gemini-3.6-flash`, `anthropic/claude-sonnet-5-5`,
 `openai/<model>` or `ollama/qwen2.5:7b`, and any provider LiteLLM supports works. Each provider needs its key
 in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...; Ollama runs locally without a key).
-The UI never shows model names; it only says "local model" or "cloud LLM". `.env.example` describes every
-setting with recommended models.
+Every piece of generated content is stored with the exact model that produced it and shows that model in the UI
+and the MCP tools (see "Model provenance" below). `.env.example` describes every setting with recommended models.
 
 | Task | Setting | What it does | Requests | Recommended |
 |---|---|---|---|---|
@@ -290,6 +292,47 @@ setting with recommended models.
   `KG_MODEL` when each model has its own daily quota, so questions do not use up what reading papers needs.
 - **Metadata** (OpenAlex): free. Without a key, all users of your network share one daily budget; with a free
   personal key (https://help.openalex.org/api/authentication/) set `OPENALEX_API_KEY=...`.
+
+### Model provenance: which model generated what
+
+Every LLM request goes through `extractor.complete()` (PaperQA2 deep answers through `deep.answer()`, the local
+model through `llm_local.chat()`). After a successful request, `extractor.last_model()` gives the exact LiteLLM id
+of the model that **answered** (per thread): with `FALLBACK_MODELS`, that is the fallback model, not the configured
+one. Each module stores that id with what it generated:
+
+| Content | Setting | Where the model id is stored |
+|---|---|---|
+| Paper content: summary, problem, methods, entities, relations, roles, key references | `KG_MODEL` | `llm_model` in the paper's `metadata_json` and on its paper node; nodes and edges come from papers, so `kb.get_graph()["models"]` maps every paper id to its model (Batch results: the model the batch was sent to) |
+| Paragraph labels (approach and role of each paragraph) | `KG_MODEL` / `LAYER_MODEL` | `model` in `paragraph_labels.json` |
+| Merged synonyms | `CANON_MODEL` | `aliases.model` (`acronym rule (no LLM)` when only the rule merged them) |
+| Background classes of entities | `CANON_MODEL` | `model` in the node's `background` (only when the LLM placed it) |
+| Approaches, pipeline stages, evidence sentences | `LAYER_MODEL` | `segment_approaches.model`, `segment_stages.model`, `approach_evidence.model` |
+| A paper's section labels and what it offers each approach | `LAYER_MODEL` | `model` in `segments.json` (`rules (no LLM)` when only the rule labels exist) |
+| Citation types (CiTO) and claim links | `CITO_MODEL` | `cito_model` on every typed citing sentence and on the paper's metadata |
+| Atomic steps of a method | `LAYER_MODEL` | `model` in `method_atoms.json` |
+| Transcribed scanned pages | `LAYER_MODEL` | `page_text.model` |
+| Question template and its clarified concepts | `ANSWER_MODEL` | `model` in the template, `clarified_by` per concept slot |
+| Key papers (queries, readings, choice) | `ANSWER_MODEL` | `models` in the result, `model` on every chosen paper (not stored) |
+| Answers (cloud, deep, local) | `ANSWER_MODEL`, `DEEP_MODEL`, `LOCAL_MODEL` | `model` in the `done` event of `/api/summarize` (not stored); local: `local/<GGUF file>` |
+
+**Older knowledge bases keep working**: the new columns are added on the first start (`ALTER TABLE ... ADD COLUMN
+model`, in `segments.init_table`, `canon.init_table`, `transcribe.init_table`), the JSON fields are optional, and
+content made before this change shows **unknown**. Reprocessing a paper (or relabelling the literature layer)
+records the model for it.
+
+**In the UI** a small 🤖 label with the model id sits next to the generated content: the paper details (extraction,
+CiTO and literature-layer models), an entity's details (the models of the papers it comes from, and the model of
+each merged name), the methodology of each paper, the citing sentences, the background class, the approach table
+and pipeline stages, the atomic-steps view, the PDF approach overlay (labels and evidence sentences), the merged
+synonyms, and every answer. Hover over a label for what it refers to.
+
+**In the MCP tools**: `list_papers`, `research_gaps` (`llm_model`), `get_paper` (`llm_model`, `cito_model`,
+`layer_model`), `explore_entity`, `method_coverage`, `problem_method_map` (`extracted_by`: the models of the papers
+that state it; merged names with their `model`), `list_approaches` (`model` per approach, stage and evidence
+sentence) and `method_atoms` (`model`).
+
+**After updating the code, restart the program before the MCP client.** The new code adds columns on first use,
+and a program still running the old code would then fail to write into those tables.
 
 ## Quota and timing
 
@@ -410,7 +453,17 @@ request per group of up to 15 related papers) and finds:
 - **Approaches**: the different ways of solving the research problem the project's papers share, as their
   introductions review them (e.g. for the oxidative degradation of amine sorbents: modifying the amine structure,
   adding additives, changing the support, adapting the operating conditions). The goal is an algorithm pool that
-  covers every approach, so none is left out. A later group reuses the approaches and adds one only when none fits.
+  covers every approach, so none is left out. A later group reuses the approaches and adds one only when none fits
+  (no limit on their number; approaches the papers only mention as alternatives count too, and variants of one
+  procedure stay one approach). `segments.relabel_all()` has every paper read again with the current approaches as
+  the vocabulary (done once when the earlier limit of 25 was dropped); a paper keeps its labels until its new
+  request succeeds.
+- **New approaches first in the download recommendations**: an approach no paper of the project offers a method
+  for (`segments.without_method()`) is known only from sentences that describe or name it. The works those
+  sentences cite (up to 3 per approach) head the "download next" list (`discover.recommended`), above the manual
+  download list, because each of them can add a new approach to the algorithm pool. The 📥 To download tab shows
+  three groups (🧭 new approaches, 📌 download list, recommended); every paper shows the pipeline stage and
+  approach it would serve ("new approach" when the pool has no method for it yet) and why it is recommended.
 - **What each paper offers each approach**: a paper can serve several approaches, and for each one it plays one or
   more roles: method (a usable method or algorithm), benchmark (a usable dataset, benchmark or test protocol),
   theory (the mechanism or model behind it), problem (observations and measurements), review.
@@ -535,7 +588,37 @@ knowledge base (after a confirmation). Results are kept in `<project>/.paperkg/c
   RDF claim. K1 the numbers of a result / condition / metric and K2 the chemical formulas of its ends must be written
   in its quotes (K2 also names look-alike mix-ups such as HO2 for OH); K3 weak quote; K4 the quote names neither end
   (info); K5 no quote; K6 the entity types at both ends must be allowed for the relation (domain / range of the 14
-  relation types in `shapes/kg_relations.ttl`); K7 one name must not be used for two disjoint entity types.
+  relation types in `shapes/kg_relations.ttl`); K7 one name must not be used for two disjoint entity types; K8 the
+  quote names both ends but no word on the spaCy dependency path between them states the relation, and an NLI model
+  (`cross-encoder/nli-deberta-v3-xsmall`, CPU) does not find it entailed either; K9 the NLI model reads the quote as
+  contradicting the relation (info only: on scientific sentences it often misreads abbreviations); K10 two names merged
+  as one material are different molecules (OPSIN name → structure, RDKit InChIKey, or the atoms of a formula; e.g.
+  "NO" merged into "n-Octane"). Names include the abbreviations each paper defines ("monoethanolamine (MEA)",
+  Schwartz–Hearst) and chemical names of the same molecule (`textcheck.py`). Needs `spacy` + `en_core_web_sm`,
+  `py2opsin` + a Java runtime, `rdkit`, `sentence-transformers`; a missing tool skips its rule.
+- **Rate data** (`rates.py`, no LLM): every rate constant, Arrhenius parameter, barrier, reaction enthalpy and bond
+  energy written in the papers' text, with temperature, pressure, species, method (experiment / theory / SAR /
+  review) and the sentence; k in cm³ molecule⁻¹ s⁻¹, energies in kJ/mol. Unreadable PDF text (lost exponents or
+  minus signs) is flagged, not guessed. The k values of one species + OH near 298 K are compared across papers
+  (spread above ×2 marked). Values in tables are not read (their columns are lost in the text layer).
+- **🕸 Approach graph** (Approaches or Checks tab): all approaches as a directed graph over the main graph, columns =
+  pipeline stages, colour = reproduction status; A → B when B's papers cite A's or B's methods use / are based on /
+  are grounded in A's. Click an approach for the graph of its checks: reproduction (each paper result and each check
+  ✓ / ≈ / ✗ / –), evidence sentences, relation rules and rate data; click a check to open the PDF at its sentence.
+- **Method atoms** (`atomcheck.py`, Checks tab, MCP tool `atom_review_list`): every atom of the methodology layer
+  (the one-line Python operations generated code is built from) against the sentences it cites. A1 every number of
+  its code or action must be written there (also as a percentage, a power of ten such as 10⁻¹³ or 10^{-13}, or with a
+  reference number glued to it); A2 the same for names (levels of theory, formulas, with a few gas synonyms such as
+  N2 = nitrogen); in the method's other sentences = Warning (wrong sentence cited), in none = Violation (the model
+  brought it in); A3 only cited-work or scanned sentences (info); A4 the NLI model finds no cited sentence that
+  entails the action; A5 (button, paid) the LLM judges the 40 highest-ranked atoms, 20 per request, cached.
+  **Review order** = risk × impact × weight: risk from inferred / described and A1–A5; impact = share of the
+  method's atoms that are the atom itself or read its outputs later (a wrong early atom spoils the rest); weight
+  = 1 + ln(1 + relations that use or build on the method), at most 2. The expert's verdicts (correct / wrong /
+  unclear, `checks/atom_reviews.json`) set the risk to 0 or 1 while the atom is unchanged; verdicts on a fixed
+  random audit sample of the other atoms give the error rate of the part nobody reads (95 % Wilson interval).
+  Command line: `python atomcheck.py "<project>" [--llm 40]`. First run, project "Amine OH reactions"
+  (2026-12-09): 1619 atoms, 11 with a violation, 285 with a warning (264 of them A4).
 - **Reproduced results** (`examples/verify_reactions.py`, `examples/reproduce*.py`, specs in
   `examples/verify_specs/`): results of papers recomputed by code from the data the paper prints, one entry per
   approach of the literature layer, also shown as badges in the 🧭 Approaches tab (✓ reproduced, ⚠ reproduced and

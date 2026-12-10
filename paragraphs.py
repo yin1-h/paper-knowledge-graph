@@ -15,6 +15,7 @@ import os
 import re
 
 import kb
+import extractor
 from extractor import PAPER_ROLES
 
 VERSION = 1
@@ -90,14 +91,16 @@ def clean(labels, struct) -> list:
     return [r for r in out if r["from"] <= r["to"]]
 
 
-def save(pid, labels, struct):
+def save(pid, labels, struct, model=""):
+    """model: the LLM that made the labels (the extraction model, or the one of label_paper)."""
     labels = clean(labels, struct)
     if not labels:
         return 0
     init_table()
     with kb._lock, kb._connect() as conn:
         conn.execute("INSERT OR REPLACE INTO paragraph_labels VALUES (?, ?)",
-                     (pid, json.dumps({"version": VERSION, "labels": labels}, ensure_ascii=False)))
+                     (pid, json.dumps({"version": VERSION, "labels": labels, "model": model or extractor.UNKNOWN},
+                                          ensure_ascii=False)))
     return len(labels)
 
 
@@ -106,6 +109,14 @@ def get(pid) -> list:
     with kb._connect() as conn:
         row = conn.execute("SELECT json FROM paragraph_labels WHERE paper_id=?", (pid,)).fetchone()
     return json.loads(row["json"])["labels"] if row else []
+
+
+def model(pid) -> str:
+    """The model that made a paper's paragraph labels ("unknown" for labels stored before models were recorded)."""
+    init_table()
+    with kb._connect() as conn:
+        row = conn.execute("SELECT json FROM paragraph_labels WHERE paper_id=?", (pid,)).fetchone()
+    return extractor.model_of(json.loads(row["json"])) if row else extractor.UNKNOWN
 
 
 def by_paragraph(pid) -> dict:
@@ -154,7 +165,7 @@ def label_paper(pid, on_status=lambda text: None) -> int:
             "properties": {"paragraphs": schema(approaches)}}
     out = extractor.complete([{"role": "user", "content": prompt}], "layer", body, timeout_s=600,
                              max_tokens=32000, reasoning="medium", label=paper.get("file_name", ""))
-    return save(pid, json.loads(out).get("paragraphs"), struct)
+    return save(pid, json.loads(out).get("paragraphs"), struct, extractor.last_model())
 
 
 def label_all(pids=None, on_status=lambda text: None, stop=lambda: False) -> dict:

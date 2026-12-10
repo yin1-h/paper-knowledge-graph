@@ -21,6 +21,7 @@ import re
 
 import kb
 import question
+from extractor import last_model
 
 BACKGROUND_TYPES = ("material", "concept", "condition")
 BATCH = 120          # entities per LLM request
@@ -124,7 +125,7 @@ def classify(on_status=lambda text: None) -> dict:
     for e in todo:
         c = next((by_name[question._compact(n)] for n in e["names"] if question._compact(n) in by_name), None)
         if c:
-            found[e["id"]] = (c, "same", "name")
+            found[e["id"]] = (c, "same", "name", "")
         else:
             rest.append(e)
     asked, failed = 0, None
@@ -134,7 +135,7 @@ def classify(on_status=lambda text: None) -> dict:
                   f"({k + len(batch)}/{min(len(rest), MAX_PER_RUN)}, 1 LLM request)...")
         try:
             for n, (ci, relation) in _ask(cls, batch).items():
-                found[batch[n]["id"]] = (cls[ci], relation, "LLM")
+                found[batch[n]["id"]] = (cls[ci], relation, "LLM", last_model())
             asked += len(batch)
         except Exception as e:  # no LLM now: these entities are tried again on the next run
             failed = f"{type(e).__name__}: {str(e)[:120]}"
@@ -149,9 +150,10 @@ def classify(on_status=lambda text: None) -> dict:
                 continue
             props = json.loads(row["props_json"])
             if e["id"] in found:
-                c, relation, how = found[e["id"]]
+                c, relation, how, model = found[e["id"]]
                 props["background"] = {"iri": c["iri"], "label": c["label"], "source": c["source"],
-                                       "url": c["url"], "relation": relation, "how": how, "version": ver}
+                                       "url": c["url"], "relation": relation, "how": how, "version": ver,
+                                       **({"model": model} if how == "LLM" else {})}   # provenance
             else:
                 props["background"] = {"iri": None, "version": ver}
             conn.execute("UPDATE nodes SET props_json=? WHERE id=?", (json.dumps(props, ensure_ascii=False), e["id"]))

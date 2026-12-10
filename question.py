@@ -157,8 +157,10 @@ def fill(text: str) -> dict:
               "what it is of (e.g. 'CO2 adsorption capacity'). Leave a slot empty when the question does not mention it; never invent a factor or a polarity. For the "
               "relation, give the polarity only if the question states a direction (e.g. 'why does X lower Y' -> "
               "negative); 'how does X affect Y' -> unknown.\n\nQuestion: " + text.strip())
+    from extractor import last_model
     out = json.loads(generate_text(prompt, json_schema=FILL_SCHEMA, timeout_ms=60_000, task="answer"))
     out["text"] = text.strip()
+    out["model"] = last_model()   # provenance of the filled template
     for slot in SLOTS:
         out[slot]["term"] = out[slot]["term"].strip()
         out[slot]["synonyms"] = [s.strip() for s in out[slot]["synonyms"] if s.strip()][:5]
@@ -809,11 +811,14 @@ def clarify(template: dict) -> dict:
         template["clarify_error"] = f"{type(e).__name__}: {str(e)[:150]}"
         return template
     template.pop("clarify_error", None)
+    from extractor import last_model
+    used = last_model()
     for a in answers:
         if not 0 <= a["n"] < len(todo):
             continue
         slot = template[todo[a["n"]]]
         slot["clarified_for"] = slot["term"]
+        slot["clarified_by"] = used   # provenance of the definition, broader terms and readings
         slot["definition"] = a["definition"].strip()
         slot["broader"] = [b.strip() for b in a["broader"] if b.strip()][:3]
         slot.pop("anchor", None)

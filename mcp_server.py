@@ -36,7 +36,9 @@ mcp = MCPServer(
         "To suggest new research tasks, combine: research_gaps (stated limitations / open problems), "
         "method_coverage (which methods were tried on which tasks and datasets, and what is missing), "
         "problem_method_map (which method addresses which problem and which theory it rests on), list_approaches, "
-        "and find_passages to back each idea with evidence."),
+        "and find_passages to back each idea with evidence. Fields named model, llm_model, cito_model or "
+        "extracted_by give the exact LLM that generated that content (\"unknown\" = made before models were "
+        "recorded); find_passages returns the papers' own text, not generated content."),
 )
 
 STRUCTURAL = {"authored", "affiliated_with", "published_in", "in_field", "has_keyword", "cites"}
@@ -79,6 +81,12 @@ def _papers():
     return out
 
 
+def _models_of(paper_ids, models) -> list:
+    """The extraction models of the papers that state something, most frequent first (provenance)."""
+    count = Counter(models.get(p, kb.UNKNOWN) for p in paper_ids)
+    return [m for m, _ in count.most_common()]
+
+
 def _find_paper(paper: str):
     papers = _papers()
     q = paper.lower().strip()
@@ -111,13 +119,14 @@ def list_projects() -> dict:
 @mcp.tool()
 def list_papers(project: str = "") -> dict:
     """All papers of a project (default: the program's current project): title, year, venue, citations, the
-    roles the paper plays (problem / theory / method / benchmark / review, one or more), the research problem
-    and a short summary."""
+    roles the paper plays (problem / theory / method / benchmark / review, one or more), the research problem,
+    a short summary, and llm_model: the LLM that extracted the roles, problem and summary."""
     with _quiet():
         name = _open(project)
         rows = [{"title": p["title"], "year": p["year"], "venue": p["venue"], "citations": p["citation_count"],
                  "roles": [r["role"] for r in p["meta"].get("roles", [])],
-                 "problem": p["meta"].get("problem", ""), "summary": p["meta"].get("summary", "")}
+                 "problem": p["meta"].get("problem", ""), "summary": p["meta"].get("summary", ""),
+                 "llm_model": p["llm_model"]}
                 for p in _papers()]
     return {"project": name, "papers": sorted(rows, key=lambda r: str(r["year"] or ""), reverse=True)}
 
@@ -142,8 +151,9 @@ def method_atoms(paper: str = "", method: str = "", project: str = "") -> dict:
     """The atomic layer of a method: each step broken into operations small enough for one line of Python, with
     their inputs and outputs (named data items; each operation is a hyperedge from its inputs to its outputs), a
     one-line code sketch, and whether the evidence sentences describe it ("described", with the sentences and
-    papers) or the model had to add it ("inferred", with the missing detail). Without paper and method: the list
-    of methods that have an atomic layer. Built in the app (method details: "Atomic steps")."""
+    papers) or the model had to add it ("inferred", with the missing detail); model: the LLM that made the layer.
+    Without paper and method: the list of methods that have an atomic layer. Built in the app (method details:
+    "Atomic steps")."""
     import atoms
     with _quiet():
         name = _open(project)
@@ -154,7 +164,7 @@ def method_atoms(paper: str = "", method: str = "", project: str = "") -> dict:
     if not d:
         return {"project": name, "error": f"no atomic layer for {method!r} in {p['title']!r} yet"}
     ev = {e["id"]: e for e in d["evidence"]}
-    return {"project": name, "paper": d["paper"], "method": d["method"], "data": d["data"],
+    return {"project": name, "paper": d["paper"], "method": d["method"], "model": d["model"], "data": d["data"],
             "steps": [{"step": s["text"], "atoms": [
                 {**{k: a[k] for k in ("action", "code", "inputs", "outputs", "basis", "missing")},
                  "evidence": [{"sentence": ev[x]["text"], "paper": ev[x]["paper"], "page": ev[x]["page"]}
@@ -163,17 +173,48 @@ def method_atoms(paper: str = "", method: str = "", project: str = "") -> dict:
 
 
 @mcp.tool()
+def atom_review_list(project: str = "", top: int = 20, rerun: bool = False) -> dict:
+    """Which atoms of the methodology layer an expert should check first, and how well the atoms follow from the
+    sentences they cite (atomcheck.py, no LLM): rules A1 (numbers of the code / action in the cited sentences), A2
+    (names: levels of theory, formulas), A3 (sentences only from cited works or scans), A4 (NLI entailment), A5
+    (cached LLM verdicts). priority = risk x impact x weight; impact = share of the method's later atoms that depend
+    on the atom; weight = how many papers use the method. Also the random audit sample and its error-rate estimate.
+    rerun: check again first (a few seconds; otherwise the last result of the Checks tab)."""
+    import atomcheck
+    import checks
+    with _quiet():
+        name = _open(project)
+        if rerun or not checks.atoms_summary():
+            atomcheck.run()
+        a = checks.atoms_summary()
+    keep = ("key", "paper", "method", "step", "atom", "action", "code", "basis", "missing", "issues", "downstream",
+            "risk", "impact", "weight", "priority", "review", "llm")
+    slim = lambda r: {**{k: r[k] for k in keep if k in r},  # noqa: E731
+                      "evidence": [{"sentence": e["text"], "paper": e["paper"], "page": e["page"]} for e in r["evidence"]]}
+    return {"project": name, **{k: a[k] for k in ("at", "atoms", "methods", "described", "inferred", "with_violation",
+                                                  "with_warning", "by_rule", "nli", "llm_checked", "reviewed",
+                                                  "audit_estimate")},
+            "review_first": [slim(r) for r in a["review"][:top]], "violations": [slim(r) for r in a["violations"]]}
+
+
+@mcp.tool()
 def get_paper(paper: str, project: str = "") -> dict:
     """Everything stored about one paper (match by title or part of it): summary, problem, methods with key idea
     and steps, contributions, key findings, limitations, its type (FaBiO) and the version of the PDF, its outline
     (sections with their rhetorical roles), and the key references: why they matter, how often the
-    paper cites each in its text, its citation types (CiTO, e.g. usesMethodIn) and a sentence that cites it."""
+    paper cites each in its text, its citation types (CiTO, e.g. usesMethodIn) and a sentence that cites it.
+    Provenance: llm_model (the extracted content), cito_model (the citation types), layer_model (its approaches
+    and section labels)."""
+    import segments
     with _quiet():
         name = _open(project)
         p = _find_paper(paper)
         m = p["meta"]
+        seg = segments.for_paper(p["id"])
     return {
         "project": name, "title": p["title"], "year": p["year"], "venue": p["venue"], "doi": m.get("doi"),
+        "llm_model": p["llm_model"], "cito_model": m.get("cito_model") or kb.UNKNOWN,
+        "layer_model": seg["model"] if seg else None,
         "type": m.get("fabio_type"), "pdf_version": (m.get("version") or {}).get("label"),
         "outline": [f"{'  ' * (s['level'] - 1)}{(s['number'] + ' ' + s['title']).strip()}"
                     + (f" [{', '.join(r.split(':')[1] for r in s['roles'])}]" if s["roles"] else "")
@@ -217,7 +258,9 @@ def explore_entity(name: str, project: str = "") -> dict:
     """A method, task, dataset, metric, material or concept in the knowledge graph: its description, every relation
     to other entities with the papers that state it, and where the papers mention it (sentence, position in the
     paper such as "2 Methods > paragraph 3 > sentence 2" or "Figure 3 > caption", page, and whether the sentence
-    names it or only refers to it)."""
+    names it or only refers to it). extracted_by: the LLMs that extracted it (from the papers that state its
+    relations); also_written_as gives each merged name with the model that decided the merge."""
+    import canon
     with _quiet():
         pname = _open(project)
         graph = kb.get_graph()
@@ -233,21 +276,22 @@ def explore_entity(name: str, project: str = "") -> dict:
     if node is None:
         return {"project": pname, "error": f"No entity like {name!r} in this project"}
     titles = {n["id"]: n["label"] for n in graph["nodes"] if n["type"] == "paper"}
-    with kb._connect() as conn:
-        aliases = [r[0] for r in conn.execute("SELECT alias FROM aliases WHERE type=? AND canonical=?",
-                                              (node["type"], node["label"]))]
-    rel = []
+    aliases = canon.aliases_with_models(node["type"], node["label"])
+    rel, stated = [], set()
     for e in graph["edges"]:
         if e["relation"] in STRUCTURAL or node["id"] not in (e["source"], e["target"]):
             continue
         rel.append({"source": nodes[e["source"]]["label"], "relation": e["relation"],
                     "target": nodes[e["target"]]["label"],
-                    "papers": [titles.get(p, p) for p in e["papers"]]})
+                    "papers": [titles.get(p, p) for p in e["papers"]],
+                    "extracted_by": _models_of(e["papers"], graph["models"])})
+        stated.update(e["papers"])
     mentioned = [{"paper": m["title"], "sentence": m["quote"], "position": (m["loc"].get("pos") or {}).get("label"),
                   "page": m["loc"].get("page", 0) + 1, "names_it": m["loc"].get("mito") != "implicit"}
                  for m in kb.get_mentions(node["id"])]
     return {"project": pname, "name": node["label"], "type": node["type"],
-            "description": node.get("description", ""), "also_written_as": aliases,
+            "description": node.get("description", ""), "extracted_by": _models_of(stated, graph["models"]),
+            "also_written_as": aliases,
             "relations": rel[:80], "mentioned_in": mentioned[:20]}
 
 
@@ -256,7 +300,8 @@ def list_approaches(project: str = "") -> dict:
     """The research approaches of a project (from the literature layer: what the papers try in order to solve the
     project's problem, e.g. stabilizing additives, molecular modelling), each with its description, the papers per
     role (problem, theory, method, benchmark, review) and the methods, datasets and metrics used in it: an
-    overview of the research directions the library covers and which of them few papers address."""
+    overview of the research directions the library covers and which of them few papers address. model: the LLM
+    that named the approach (and, per evidence sentence, the one that chose it); stages: the pipeline stages."""
     import segments
     with _quiet():
         name = _open(project)
@@ -266,9 +311,10 @@ def list_approaches(project: str = "") -> dict:
     for e in ev:   # the sentences each approach comes from, with the works they cite
         by.setdefault(e["approach"], []).append(
             {"kind": e["kind"], "paper": e["paper"], "page": e["page"], "section": e["section"], "sentence": e["text"],
-             "cites": [c["title"] for c in e["cites"]]})
-    return {"project": name, "approaches": [
-        {"name": a["name"], "description": a["description"],
+             "cites": [c["title"] for c in e["cites"]], "model": e["model"]})
+    stages = [{k: s[k] for k in ("position", "name", "description", "model")} for s in m.get("stages", [])]
+    return {"project": name, "stages": stages, "approaches": [
+        {"name": a["name"], "description": a["description"], "stage": a.get("stage"), "model": a["model"],
          "evidence": sorted(by.get(a["name"], []), key=lambda x: x["kind"] != "defines")[:8],
          "papers": {role: [p["title"] for p in ps] for role, ps in a["papers"].items() if ps},
          **{k: [x["label"] for x in a.get(k, [])][:15] for k in ("methods", "datasets", "metrics")}}
@@ -284,7 +330,8 @@ def research_gaps(project: str = "") -> dict:
         papers = _papers()
     return {"project": name, "papers": [
         {"title": p["title"], "year": p["year"], "problem": p["meta"].get("problem", ""),
-         "limitations": p["meta"].get("limitations", []), "key_findings": p["meta"].get("key_findings", [])}
+         "limitations": p["meta"].get("limitations", []), "key_findings": p["meta"].get("key_findings", []),
+         "llm_model": p["llm_model"]}
         for p in papers if p["meta"].get("limitations")]}
 
 
@@ -292,13 +339,14 @@ def research_gaps(project: str = "") -> dict:
 def method_coverage(project: str = "") -> dict:
     """Which methods were applied to / evaluated on which tasks and datasets, and compared with which other
     methods, according to the papers. Methods used for some tasks but never for related ones point to untried
-    combinations (possible new tasks)."""
+    combinations (possible new tasks). extracted_by per method: the LLMs that extracted its relations."""
     with _quiet():
         name = _open(project)
         graph = kb.get_graph()
     nodes = {n["id"]: n for n in graph["nodes"]}
     cover = defaultdict(lambda: defaultdict(set))
     used = Counter()
+    stated = defaultdict(set)
     for e in graph["edges"]:
         s, t = nodes.get(e["source"]), nodes.get(e["target"])
         if not s or not t or s["type"] != "method":
@@ -307,7 +355,9 @@ def method_coverage(project: str = "") -> dict:
                              "improves_on", "based_on", "addresses_problem", "grounded_in"):
             cover[s["label"]][e["relation"]].add(t["label"])
             used[s["label"]] += len(e["papers"])
-    methods = [{"method": m, **{rel: sorted(v) for rel, v in cover[m].items()}} for m, _ in used.most_common(60)]
+            stated[s["label"]].update(e["papers"])
+    methods = [{"method": m, **{rel: sorted(v) for rel, v in cover[m].items()},
+                "extracted_by": _models_of(stated[m], graph["models"])} for m, _ in used.most_common(60)]
     tasks = sorted({n["label"] for n in graph["nodes"] if n["type"] == "task"})
     datasets = sorted({n["label"] for n in graph["nodes"] if n["type"] == "dataset"})
     return {"project": name, "methods": methods, "all_tasks": tasks, "all_datasets": datasets}
@@ -320,7 +370,8 @@ PROBLEM_RELATIONS = ("addresses_problem", "grounded_in", "explains")
 def problem_method_map(project: str = "") -> dict:
     """Which method addresses which problem, which theory a method is grounded in, and which theory explains
     which problem, with the papers that state each link, the verbatim evidence sentences (paper, page) and the
-    cited works a link rests on (none = the stating paper's own claim). Also the papers grouped by role."""
+    cited works a link rests on (none = the stating paper's own claim), and extracted_by: the LLMs that extracted
+    the link. Also the papers grouped by role."""
     with _quiet():
         name = _open(project)
         graph = kb.get_graph()
@@ -334,6 +385,7 @@ def problem_method_map(project: str = "") -> dict:
             links.append({
                 "source": label(e["source"]), "relation": e["relation"], "target": label(e["target"]),
                 "stated_by": [label(p) for p in e["papers"]],
+                "extracted_by": _models_of(e["papers"], graph["models"]),
                 "rests_on": [{"cited_work": label(r["reference"]), "cited_by": label(r["paper"])}
                              for r in e.get("references", [])],
                 "evidence": [{"paper": q["title"], "page": q["loc"]["page"] + 1, "sentence": q["quote"]}

@@ -11,3 +11,9 @@ pymupdf>=1.24,<2   # 2.x ships an AI layout model that is not needed here
 llama-cpp-python   # local answering model; prebuilt CPU wheel via --extra-index-url (see build_exe.bat)
 paper-qa           # optional deep answer (PaperQA2)
 mcp>=2                # MCP server: lets Claude and other AI assistants use the knowledge base (mcp_server.py)
+# optional, for the Checks tab (each missing one only skips its rule):
+pyshacl               # relation rules K1-K10 (SHACL)
+rdkit                 # chemical structures (InChIKey), reaction checks
+py2opsin              # chemical name -> structure (OPSIN; needs a Java runtime: winget install Microsoft.OpenJDK.21)
+spacy                 # dependency rule K8; then: python -m spacy download en_core_web_sm
+sentence-transformers # NLI model for K8 / K9 (cross-encoder/nli-deberta-v3-xsmall, downloaded on first use)

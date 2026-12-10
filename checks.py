@@ -1,10 +1,16 @@
 """The "Checks" tab: deterministic verification of the current project, kept in <project>/.paperkg/checks/.
 
   evidence.json        evidence_check.audit(): is every quoted sentence in its PDF (grounded / weak / fabricated)
-  kg_rules.json        kg_rules.run(): rules K1-K5 over every relation (numbers, species, evidence, names, quote)
+  kg_rules.json        kg_rules.run(): rules K1-K10 over every relation (numbers, species, evidence, names, quote,
+                       relation types, type clashes, relation words, NLI, wrong chemical synonyms)
+  opsin_cache.json, nli_cache.json   caches of textcheck.py (chemical names, NLI scores)
+  rates.json           rates.run(): every rate constant, Arrhenius parameter and energy written in the papers, with
+                       temperature, species, method and sentence; k values of one species + OH compared across papers
   reproductions.json   reproduction of paper results by code (written by examples/verify_reactions.py, layer 5),
                        keyed by approach, so the Approaches tab can show which approaches are reproduced
   reactions.json       layers 1-4 of examples/verify_reactions.py for generated reactions (amine + OH)
+  atoms.json           atomcheck.run(): rules A1-A4 over every atom of the methodology layer and the ranked list an
+                       expert reviews (atom_reviews.json: the verdicts; atom_llm.json: cached A5 verdicts of the LLM)
 
 run() is called after each processing run (pipeline.finish_when_idle) and by the "Run checks" button; it only reads
 the knowledge base. apply_evidence() is the only step that changes it: it removes fabricated quotes (and relations
@@ -45,6 +51,14 @@ def run():
         kg = kg_rules.run(progress=lambda t: status.update(text=t))
         kg["at"] = ev["at"]
         _write("kg_rules.json", kg)
+        import rates
+        rd = rates.run(progress=lambda t: status.update(text=t))
+        status.update(text="Locating the rate values in the PDFs...")
+        _locate(rd["records"])
+        rd["at"] = ev["at"]
+        _write("rates.json", rd)
+        import atomcheck
+        atomcheck.run(progress=lambda t: status.update(text=t))
     finally:
         status.update(text="", running=False)
         _lock.release()
@@ -66,7 +80,20 @@ def summary() -> dict:
     if ev:
         ev = dict(ev, papers=[p for p in ev["papers"] if p.get("items") or p.get("error")])
     return {"status": status, "evidence": ev, "rules": _read("kg_rules.json"),
-            "reproductions": _read("reproductions.json"), "reactions": _read("reactions.json")}
+            "reproductions": _read("reproductions.json"), "reactions": _read("reactions.json"),
+            "rates": _read("rates.json"), "atoms": atoms_summary()}
+
+
+def atoms_summary() -> dict | None:
+    """The atom checks without the full table: counts, the review list and the audit sample (atomcheck.py)."""
+    a = _read("atoms.json")
+    if not a:
+        return None
+    rows = {r["key"]: r for r in a["rows"]}
+    flagged = [r for r in a["rows"] if any(i["severity"] == "Violation" for i in r["issues"])]
+    return {**{k: v for k, v in a.items() if k not in ("rows", "review", "audit")},
+            "review": [rows[k] for k in a["review"] if k in rows], "audit": [rows[k] for k in a["audit"] if k in rows],
+            "violations": flagged}
 
 
 def _locate(items: list):
@@ -140,6 +167,75 @@ def approach_validations(name: str) -> dict:
                     "clashes": [c for c in kg.get("type_clashes", [])
                                 if any(i in nodes for ids in c["types"].values() for i in ids)]}
     return out
+
+
+FEED = {"uses", "uses_method", "uses_theory", "uses_dataset", "based_on", "improves_on", "grounded_in", "part_of"}
+REPRO_ORDER = ["reproduced", "inconsistent", "partial", "formula only"]
+
+
+def approach_status(name: str, rep: dict) -> dict:
+    """Reproduction status of one approach (as approachRepro in the UI)."""
+    its = [r for r in rep.get("items", []) if name in r.get("approaches", [])]
+    for st in REPRO_ORDER:
+        if any(r["status"] == st for r in its):
+            return {"status": st, "items": len(its)}
+    nr = next((x for x in rep.get("not_reproducible", []) if x["approach"] == name), None)
+    return {"status": "not reproducible", "reason": nr["reason"], "items": 0} if nr else {"status": None, "items": 0}
+
+
+def approach_graph(per_approach: int = 3) -> dict:
+    """All approaches as a directed graph: stages in order, each approach with its reproduction status; an arrow A -> B
+    when B builds on A in the knowledge graph: B's papers cite A's papers, or B's methods use / are based on /
+    are grounded in A's (relations uses, based_on, improves_on, grounded_in, part_of, uses_method ...). A node shared
+    by several approaches counts 1 / (n_A * n_B). Only the net direction of a pair and each approach's strongest
+    links are kept."""
+    import segments
+    from collections import defaultdict
+    m = segments.matrix()
+    nodes_of = segments.approach_nodes()["nodes"]
+    app_of_paper = defaultdict(set)
+    for a in m["approaches"]:
+        for ps in a["papers"].values():
+            for p in ps:
+                app_of_paper[p["id"]].add(a["name"])
+    w = defaultdict(float)
+    why = defaultdict(lambda: defaultdict(int))
+    with kb_connect() as conn:
+        for e in conn.execute("SELECT source, target, relation FROM edges"):
+            s, t, r = e["source"], e["target"], e["relation"]
+            if r == "cites":
+                A, B = app_of_paper.get(t, set()), app_of_paper.get(s, set())
+            elif r in FEED:
+                A, B = set(nodes_of.get(t, [])), set(nodes_of.get(s, []))
+            else:
+                continue
+            for a in A:
+                for b in B:
+                    if a != b:
+                        w[(a, b)] += 1.0 / (len(A) * len(B))
+                        why[(a, b)][r] += 1
+    pairs = {}
+    for (a, b), x in w.items():
+        y = w.get((b, a), 0.0)
+        if x > y or (x == y and a < b):
+            pairs[(a, b)] = {"from": a, "to": b, "weight": round(x + y, 2), "net": round(x - y, 2),
+                             "both": y > 0 and x / y < 1.5,
+                             "why": dict(why[(a, b)]), "why_back": dict(why.get((b, a), {}))}
+    keep = set()
+    for a in {n["name"] for n in m["approaches"]}:
+        mine = sorted((p for p in pairs.values() if a in (p["from"], p["to"])), key=lambda p: -p["weight"])
+        keep |= {(p["from"], p["to"]) for p in mine[:per_approach]}
+    rep = _read("reproductions.json") or {}
+    apps = [{"name": a["name"], "description": a.get("description", ""), "stage": a.get("stage"),
+             "papers": len({p["id"] for ps in a["papers"].values() for p in ps}),
+             "methods": len(a["papers"].get("method", [])), **approach_status(a["name"], rep)} for a in m["approaches"]]
+    return {"approaches": apps, "stages": m.get("stages", []),
+            "edges": sorted((pairs[k] for k in keep), key=lambda p: -p["weight"]), "at": rep.get("at")}
+
+
+def kb_connect():
+    import kb
+    return kb._connect()
 
 
 def by_approach() -> dict:

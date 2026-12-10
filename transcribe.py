@@ -27,6 +27,8 @@ def init_table():
     with kb._lock, kb._connect() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS page_text (paper_id TEXT, page INTEGER, text TEXT, "
                      "PRIMARY KEY (paper_id, page))")
+        if "model" not in {r[1] for r in conn.execute("PRAGMA table_info(page_text)")}:   # provenance
+            conn.execute("ALTER TABLE page_text ADD COLUMN model TEXT")
 
 
 def stored(pid) -> dict:
@@ -38,7 +40,7 @@ def stored(pid) -> dict:
 def pages(pid, wanted, on_status=lambda text: None) -> dict:
     """{page (1-based): transcription} for the wanted pages of a paper; pages not read yet are read now (LLM)."""
     import pymupdf
-    from extractor import complete
+    from extractor import complete, last_model
     have = stored(pid)
     todo = sorted({p for p in wanted if p not in have})
     if not todo:
@@ -62,6 +64,7 @@ def pages(pid, wanted, on_status=lambda text: None) -> dict:
             with kb._lock, kb._connect() as conn:
                 for x in out["pages"]:
                     if x["page"] in batch:
-                        conn.execute("INSERT OR REPLACE INTO page_text VALUES (?,?,?)", (pid, x["page"], x["text"]))
+                        conn.execute("INSERT OR REPLACE INTO page_text (paper_id, page, text, model) VALUES (?,?,?,?)",
+                                     (pid, x["page"], x["text"], last_model()))
     have = stored(pid)
     return {p: have[p] for p in wanted if p in have}

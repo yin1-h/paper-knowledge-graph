@@ -112,6 +112,10 @@
   .badge.must { background: #d9480f; color: #fff; }
   .badge.core { background: #e7edfc; color: #1f3f99; }
   .badge.star { background: #145c32; color: #fff; }
+  /* provenance: the exact LLM that generated a piece of content */
+  .model-tag { display: inline-block; font-size: 10px; font-weight: 400; color: var(--muted); border: 1px solid currentColor;
+               border-radius: 6px; padding: 0 4px; margin-left: 4px; white-space: nowrap; vertical-align: middle; opacity: .85; }
+  .model-tag.unknown { font-style: italic; opacity: .6; }
   .ref { padding: 5px 0; border-bottom: 1px dashed var(--border); font-size: 13px; }
   .ref .r { color: var(--muted); font-size: 12px; }
   .msum { border-left: 3px solid #2e8b57; padding: 4px 10px; margin: 8px 0; background: #f2f9f4; border-radius: 0 6px 6px 0; }
@@ -178,6 +182,10 @@
   #nodeHits .hit .t { color: var(--muted); font-size: 11px; white-space: nowrap; }
   .rec { padding: 6px 0; border-bottom: 1px solid var(--border); }
   .rec .why { color: var(--muted); font-size: 12px; }
+  .rec .recstage { font-size: 12px; margin: 3px 0 2px; }
+  .stagechip { display: inline-block; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel, transparent); font-size: 11px; }
+  .newchip { display: inline-block; padding: 0 6px; border-radius: 8px; background: #2e7d32; color: #fff; font-size: 11px; }
   .cand { border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; margin: 8px 0; font-size: 13px; }
   .cand.sel { border-color: var(--accent); background: #f3f6fe; }
   .cand .head { display: flex; gap: 6px; align-items: flex-start; }
@@ -213,6 +221,11 @@
 
   #atomView { position: absolute; inset: 0; z-index: 5; background: var(--bg); display: flex; flex-direction: column; }
   #atomView[hidden] { display: none; }
+  #apView { position: absolute; inset: 0; z-index: 6; background: var(--bg); display: flex; flex-direction: column; }
+  #apView[hidden] { display: none; }
+  #apBar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel);
+           border-bottom: 1px solid var(--border); flex-wrap: wrap; font-size: 13px; }
+  #apGraph { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; }
   #atomBar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel);
              border-bottom: 1px solid var(--border); flex-wrap: wrap; font-size: 13px; }
   #atomLegend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); padding: 4px 12px; }
@@ -344,6 +357,18 @@ Tick files or folders to process only those, or to move them into a new project.
     </div>
     <div id="atomGraph"></div>
   </div>
+  <!-- approaches as a directed graph, and the checks of one approach (checks.approach_graph / approach_validations) -->
+  <div id="apView" hidden>
+    <div id="apBar">
+      <button id="apBack">&larr; Main graph</button>
+      <button id="apAll" hidden>&larr; All approaches</button>
+      <b id="apTitle"></b>
+      <span id="apStats" style="color:var(--muted);font-size:12px"></span>
+    </div>
+    <div id="apLegend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);padding:4px 12px"></div>
+    <div id="apInfo" style="font-size:12px;padding:0 12px;max-height:120px;overflow:auto"></div>
+    <div id="apGraph"></div>
+  </div>
   <label id="freezeBox" title="Stop the nodes from moving: the layout is computed once, then stays still (you can still drag nodes)">
     <input type="checkbox" id="freeze"> Freeze layout</label>
   <div id="legend">
@@ -397,7 +422,7 @@ Tick files or folders to process only those, or to move them into a new project.
     <input id="nodeQuery" type="search" placeholder="Search nodes (name, any type)..." autocomplete="off">
     <div id="nodeHits" hidden></div>
   </div>
-  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: the download list, works whose details atomic steps miss, much-cited references">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button><button id="tabChecks" title="Deterministic checks, no LLM: is every quoted sentence in its PDF, does every relation agree with its quote, which paper results the code reproduces">✔ Checks</button></div>
+  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: works that add a new approach first, then the download list, works whose details atomic steps miss, much-cited references; each with its stage, approach and reason">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button><button id="tabChecks" title="Deterministic checks, no LLM: is every quoted sentence in its PDF, does every relation agree with its quote, which paper results the code reproduces">✔ Checks</button></div>
   <div class="scroll" id="detail"><p class="empty">Click a node in the graph or a paper in the folder tree.</p></div>
   <div class="scroll" id="approachPane" hidden></div>
   <div class="scroll" id="checksPane" hidden></div>
@@ -1376,6 +1401,17 @@ function highlightSubgraph(ids) {
 // ---------- Detail panel ----------
 const list = (title, arr) => arr && arr.length ? `<div class="kv"><div class="k">${title}</div><ul>${arr.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
 const kv = (k, v) => v ? `<div class="kv"><div class="k">${k}</div>${v}</div>` : "";
+// Provenance label: the exact model id that generated a piece of content ("unknown" for content stored before
+// models were recorded). what: what it made, for the tooltip.
+const modelTag = (m, what = "this") => m === undefined || m === "" ? "" :
+  `<span class="model-tag${!m || m === "unknown" ? " unknown" : ""}" title="${esc(what)} was generated by ${esc(m || "unknown")}">🤖 ${esc(m || "unknown")}</span>`;
+// The models of a set of papers (graphData.models: paper id -> its extraction model), e.g. for a node or an edge
+const modelsOfPapers = papers => {
+  const count = {};
+  for (const p of papers || []) { const m = graphData.models?.[p] || "unknown"; count[m] = (count[m] || 0) + 1; }
+  return Object.entries(count).sort((a, b) => b[1] - a[1])
+    .map(([m, k]) => modelTag(m, `Extracted from ${k} paper(s): this content`)).join("");
+};
 
 async function showDetail(id, into) {   // into: render there instead of the Details tab (the tab stays as it is)
   const n = graphData.nodes.find(x => x.id === id);
@@ -1388,6 +1424,9 @@ async function showDetail(id, into) {   // into: render there instead of the Det
       <span class="tag" style="background:${COLORS.paper};color:#fff">Paper</span>
       <h3>${esc(m.title)}</h3>
       <div style="color:var(--muted)">${esc(m.authors.map(a => a.name).join(", "))}</div>
+      <div style="font-size:11px;color:var(--muted)">Content extracted by ${modelTag(p.llm_model, "The summary, methods, entities, relations and roles")}${
+        m.cito_model ? ` · citation types (CiTO) by ${modelTag(m.cito_model, "The CiTO citation types")}` : ""}${
+        p.segments ? ` · approaches and section labels by ${modelTag(p.segments.model, "The literature-layer labels")}` : ""}</div>
       <div style="color:var(--muted)">${esc([m.venue, m.year].filter(Boolean).join(" · "))}</div>
       <div>${m.fabio_type ? `<span class="badge" title="FaBiO: fabio:${esc(m.fabio_type)}">${esc(FABIO_LABELS[m.fabio_type] || m.fabio_type)}</span>` : ""}
         ${m.version ? `<span class="badge" title="This PDF: ${esc(m.version.identifier || "")}">${esc(m.version.label)}</span>` : ""}</div>
@@ -1441,7 +1480,8 @@ async function showDetail(id, into) {   // into: render there instead of the Det
       .map(([k, label]) => kv(label, esc(n[k]))).join("")
       + (n.percentile != null ? kv("Rank in its field and year", `top ${Math.max(0.1, 100 - 100 * n.percentile).toFixed(1)}%`) : "")
       + (n.background?.iri ? kv("Background class", `${n.background.relation === "same" ? "is" : "a kind of"} <a href="${esc(n.background.url || n.background.iri)}" target="_blank" title="${esc(n.background.iri)}">${esc(n.background.source)}: ${esc(n.background.label)}</a>
-          <span style="color:var(--muted)">(${n.background.how === "name" ? "by name" : "judged by the LLM"}; from your questions)</span>`) : "");
+          <span style="color:var(--muted)">(${n.background.how === "name" ? "by name" : "judged by the LLM"}; from your questions)</span>${
+          n.background.how === "LLM" ? modelTag(n.background.model || "unknown", "This class assignment") : ""}`) : "");
     if (n.type === "paper") {
       const badge = refBadge(n);
       extra = (badge ? `<span class="badge ${badge === "classic" ? "classic" : "must"}">${refMark(n)} ${badge}</span>` : "")
@@ -1457,7 +1497,7 @@ async function showDetail(id, into) {   // into: render there instead of the Det
     if (n.summaries) extra += methodSummaries(n);
     el.innerHTML = `
       <span class="tag" style="background:${COLORS[n.type]};color:#fff">${LABELS[n.type] || n.type}${n.type === "paper" ? " (reference only)" : ""}</span>
-      <h3>${esc(n.label)}</h3>${await aliasesLine(n)}${extra}
+      <h3>${esc(n.label)}</h3>${rel.length ? `<div style="font-size:11px;color:var(--muted)">Extracted by ${modelsOfPapers([...new Set(rel.flatMap(e => e.papers || []))])}</div>` : ""}${await aliasesLine(n)}${extra}
       ${await mentionsBlock(id)}
       <div class="kv"><div class="k">Relations (${rel.length})</div><ul>${rel.map(e =>
         `<li>${e.source === id ? "→ " + esc(relName(e.relation)) + " → " + `<a href="#" data-id="${esc(e.target)}">${name(e.target)}</a>`
@@ -1526,7 +1566,8 @@ function citeBlock(src, tgt) {
     + kv("Why (CiTO)", citoBadges(note.cito))
     + (note.contexts?.length ? (() => {
         // every citing sentence is stored; the most telling ones (best) first, the rest behind "show all"
-        const li = c => `<li>${esc(c.text)} <span style="color:var(--muted)">(p. ${c.page})</span> ${citoBadges(c.cito)}${posLine(c.pos)}${
+        const li = c => `<li>${esc(c.text)} <span style="color:var(--muted)">(p. ${c.page})</span> ${citoBadges(c.cito)}${
+          c.cito?.length || c.claim ? modelTag(c.cito_model || "unknown", "The CiTO type of this sentence") : ""}${posLine(c.pos)}${
           c.claim ? `<div class="pos" title="The cited paper's finding this sentence is about">↳ its finding: ${esc(c.claim.text)}</div>` : ""}</li>`;
         const best = note.contexts.filter(c => c.best !== false), rest = note.contexts.filter(c => c.best === false);
         return `<div class="kv"><div class="k">Citing sentences (${note.contexts.length})</div><ul>${best.map(li).join("")}</ul>${
@@ -1537,7 +1578,8 @@ function citeBlock(src, tgt) {
 async function aliasesLine(n) {
   try {
     const names = await (await fetch(`/api/aliases?type=${encodeURIComponent(n.type)}&label=${encodeURIComponent(n.label)}`)).json();
-    return names.length ? `<div style="color:var(--muted);font-size:12px">Also written as: ${names.map(esc).join(", ")}</div>` : "";
+    return names.length ? `<div style="color:var(--muted);font-size:12px">Also written as: ${names.map(a =>
+      esc(a.alias) + modelTag(a.model, `Merging "${a.alias}" into this name`)).join(", ")}</div>` : "";
   } catch { return ""; }
 }
 
@@ -1583,7 +1625,7 @@ function methodSummaries(n) {
     .sort((a, b) => (EMPH_RANK[b.emphasis] || 0) - (EMPH_RANK[a.emphasis] || 0));
   return `<div class="kv"><div class="k">Methodology (${items.length} paper(s))</div>${items.map(x => `
     <div class="msum">${EMPH_LABEL[x.emphasis] ? `<span class="badge star">${EMPH_LABEL[x.emphasis]}</span>` : ""}
-      <div class="p">${esc(x.paper)}</div>
+      <div class="p">${esc(x.paper)}${modelsOfPapers([x.pid])}</div>
       ${x.key_idea ? `<div>${esc(x.key_idea)}</div>` : ""}
       ${x.steps && x.steps.length ? `<ol>${x.steps.map(st => `<li>${esc(st)}</li>`).join("")}</ol>
         <button class="atomBtn" data-pid="${esc(x.pid)}" data-m="${esc(n.label)}" title="Break the steps into one-line operations, each with the sentence it comes from; opens as its own subgraph">⚛ Atomic steps</button>` : ""}</div>`).join("")}</div>`;
@@ -1645,8 +1687,9 @@ function renderAtoms(d) {
   const A = d.atoms, ev = Object.fromEntries(A.evidence.map(e => [e.id, e]));
   const atomsAll = A.steps.flatMap(s => s.atoms);
   document.getElementById("atomTitle").textContent = `${A.method} — ${A.paper}`;
-  document.getElementById("atomStats").textContent =
-    `${A.steps.length} steps · ${atomsAll.length} atoms (${atomsAll.filter(a => a.basis === "inferred").length} inferred) · ${A.data.length} data items`;
+  document.getElementById("atomStats").innerHTML =
+    esc(`${A.steps.length} steps · ${atomsAll.length} atoms (${atomsAll.filter(a => a.basis === "inferred").length} inferred) · ${A.data.length} data items`)
+    + modelTag(A.model || "unknown", "This atomic layer");
   const nodes = [], edges = [];
   A.steps.forEach(s => s.atoms.forEach((a, j) => {
     const inf = a.basis === "inferred";
@@ -1828,7 +1871,7 @@ function showMerges(merges) {
     <h3>Merged synonyms (${merges.length} groups)</h3>
     <p class="empty" style="font-size:12px">Candidates come from an acronym rule and local vectors; one LLM request decides
       the canonical names. Names with different numbers (e.g. NMC811 / NMC622) are never merged.</p>
-    ${merges.map(m => `<div class="ref"><b>${esc(m.canonical)}</b> <span class="tag">${LABELS[m.type] || m.type}</span>
+    ${merges.map(m => `<div class="ref"><b>${esc(m.canonical)}</b> <span class="tag">${LABELS[m.type] || m.type}</span>${modelTag(m.model || "unknown", "This merge")}
       <div class="r">← ${m.aliases.map(esc).join(", ")}</div></div>`).join("") || "<p class='empty'>Nothing to merge.</p>"}`;
 }
 
@@ -1899,7 +1942,7 @@ async function renderApproaches() {
       ${k ? '<div style="text-align:center;color:#2563eb;font-size:16px;line-height:14px">▼</div>' : ""}
       <div style="border:1px solid #2563eb;border-radius:6px;padding:5px 6px;background:var(--panel, #fff)">
         <div style="font-size:12px;font-weight:600">${s.position}. ${esc(s.name)}
-          ${inStage(s).length > 1 ? '<span style="font-weight:400;color:var(--muted)">· alternatives</span>' : ""}</div>
+          ${inStage(s).length > 1 ? '<span style="font-weight:400;color:var(--muted)">· alternatives</span>' : ""}${modelTag(s.model, "This stage")}</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:2px">${esc(s.description)}</div>
         ${inStage(s).map(chip).join("") || '<span style="font-size:11px;color:#c0392b">no approach yet</span>'}
       </div>`).join("")}
@@ -1911,7 +1954,8 @@ async function renderApproaches() {
         ${m.roles.map(r => cell(a, i, r)).join("")}</tr>`;
   const stageHead = s => s.name ? `<tr><td colspan="${m.roles.length + 1}" style="padding:7px 4px 3px;font-weight:600;
         font-size:12px;color:#2563eb;border-bottom:2px solid #2563eb">${s.position}. ${esc(s.name)}</td></tr>` : "";
-  pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">The pipeline that reaches the project's
+  pane.innerHTML = `<button class="apGraphBtn" style="margin:6px 0" title="All approaches as a directed graph on the main screen: which approach builds on which, coloured by reproduction; click one for the graph of its checks">🕸 Approach graph</button>
+    <p style="font-size:12px;color:var(--muted);margin:6px 0">The pipeline that reaches the project's
     goal: stages in order, each with its approaches (algorithm families; approaches of one stage are alternatives).
     Below, per stage, approach × the role papers play for it: a number = papers, darker = more,
     <span style="color:#c0392b">–</span> = gap. Click a number for its papers, an approach for its description and
@@ -1953,7 +1997,7 @@ async function renderApproaches() {
     const a = m.approaches[+td.dataset.a], r = td.dataset.r, ps = a.papers[r];
     mark(td);
     sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)} × ${ROLE_HEAD[r] || r} (${ps.length})</div>` +
-      (ps.length ? `<ul style="margin:4px 0;padding-left:18px">${ps.map(p => `<li>${nodeLink(p.id, p.title)}</li>`).join("")}</ul>`
+      (ps.length ? `<ul style="margin:4px 0;padding-left:18px">${ps.map(p => `<li>${nodeLink(p.id, p.title)}${modelTag(p.model, "This role label")}</li>`).join("")}</ul>`
                  : `<p class="empty">No paper plays this role for this approach yet: a gap.</p>`);
     bindNodes(sel);
     if (ps.length && network) {   // the cell's papers highlighted in the graph
@@ -1969,7 +2013,7 @@ async function renderApproaches() {
   pane.querySelectorAll(".apName").forEach(td => td.onclick = () => {
     const a = m.approaches[+td.dataset.a];
     mark(td);
-    sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)}</div><div style="font-size:12px">${esc(a.description)}</div>
+    sel.innerHTML = `<div class="k" style="font-size:13px">${esc(a.name)}${modelTag(a.model, "This approach and its description")}</div><div style="font-size:12px">${esc(a.description)}</div>
       <div style="font-size:12px">${pool(a.methods, "Methods (algorithm pool)")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div>
       <div class="apValid" style="margin-top:8px;font-size:12px;color:var(--muted)">Loading the validations…</div>`;
     bindNodes(sel);
@@ -2099,7 +2143,7 @@ async function renderValidations(name, el) {
       <tr><th style="text-align:left;padding:3px 6px">validation</th><th style="text-align:left;padding:3px 6px">result</th></tr>
       <tr><td style="${cell}">Reproduction of paper results by code</td><td style="${cell}">${reproRes}</td></tr>
       <tr><td style="${cell}">Evidence sentences in the PDFs</td><td style="${cell}">${evRes}</td></tr>
-      <tr><td style="${cell}">Relation rules K1–K7</td><td style="${cell}">${ruRes}${(ru.clashes || []).length ? `; ${ru.clashes.length} type clash(es)` : ""}</td></tr>
+      <tr><td style="${cell}">Relation rules K1–K10</td><td style="${cell}">${ruRes}${(ru.clashes || []).length ? `; ${ru.clashes.length} type clash(es)` : ""}</td></tr>
     </table>
     ${rp.items.length ? `<details open style="margin-top:6px"><summary><b>Reproduction</b>: every check with the place in the paper it reads</summary>${reproDetail}</details>` : ""}
     ${ev.flagged.length ? `<details style="margin-top:6px"><summary><b>Evidence sentences</b>: the ${ev.flagged.length} quote(s) not fully found in the PDF</summary>${evDetail}</details>` : ""}
@@ -2143,6 +2187,60 @@ const reproBlock = r => `<details style="margin:4px 0;font-size:12px"${r.status 
     <td style="text-align:right;padding:0 6px">${t.code}</td><td style="text-align:right;padding:0 6px">${esc(t.paper_calc)}</td>
     <td style="text-align:right;padding:0 6px">${esc(t.paper_obs)}</td><td>${t.reproduced ? "✓" : "✗"}</td></tr>`).join("")}</table>` : ""}
   ${processHtml(r.process, evs => evs.map(e => `<div style="margin:1px 0 1px 14px;color:var(--muted)">📄 ${esc(e.paper || "")}, p. ${(e.page || 0) + 1}${e.quote ? ` “${esc(e.quote.slice(0, 120))}”` : ""}</div>`).join(""))}</div></details>`;
+
+// ---------- Method atoms (atomcheck.py): rules A1-A5 and the ranked list an expert reviews ----------
+const ATOM_SEV = { Violation: ["✗", "#b91c1c"], Warning: ["⚠", "#b45309"], Info: ["i", "#6b7280"] };
+const atomRow = r => `<tr style="border-top:1px solid var(--line, #eee);vertical-align:top">
+  <td style="padding:2px 4px;white-space:nowrap" title="priority = risk ${r.risk} × impact ${r.impact} × weight ${r.weight}">${r.priority.toFixed(3)}</td>
+  <td style="padding:2px 4px"><b>${esc(r.method)}</b> · step ${r.step} · ${esc(r.atom)}
+    <span class="badge" title="${r.basis === "inferred" ? "Added by the model: the sentences do not give this detail" : "Described by its sentences"}">${esc(r.basis)}</span>
+    <span style="color:var(--muted)">${r.downstream} later atom(s) depend on it</span>
+    <br>${esc(r.action)}<br><code style="font-size:10px">${esc(r.code)}</code>
+    ${r.missing ? `<br><span style="color:#b45309">missing: ${esc(r.missing)}</span>` : ""}
+    ${r.issues.filter(i => i.severity !== "Info").map(i => `<br><span style="color:${ATOM_SEV[i.severity][1]};font-weight:600">${ATOM_SEV[i.severity][0]} ${esc(i.rule)}</span> ${esc(i.message)}`).join("")}
+    <details style="margin-top:2px"><summary style="color:var(--muted)">${r.evidence.length} cited sentence(s) · ${esc(r.paper.slice(0, 70))}</summary>
+      ${r.evidence.map(e => `<div style="margin:2px 0 2px 10px">[${esc(e.id)}] ${e.hop ? "<i>cited work</i> " : ""}${esc((e.text || "").slice(0, 400))}
+        <span style="color:var(--muted)">(${esc((e.paper || "").slice(0, 50))}, p. ${esc(e.page ?? "?")})</span></div>`).join("") || '<div style="margin-left:10px" class="empty">none</div>'}</details></td>
+  <td style="padding:2px 4px;white-space:nowrap">${r.review ? `<b>${esc(r.review.verdict)}</b><br>` : ""}
+    ${["correct", "wrong", "unclear"].map(v => `<button data-atom="${esc(r.key)}" data-verdict="${v}" style="font-size:10px">${v}</button>`).join(" ")}</td></tr>`;
+function atomsHtml(a) {
+  if (!a) return `<p class="empty">Not checked yet (Run checks).</p>`;
+  const est = a.audit_estimate, ci = est.error_rate_ci95;
+  return `<div style="font-size:12px">${a.atoms} atoms in ${a.methods} methods (${a.described} described, ${a.inferred} inferred):
+      ${a.with_violation} with a violation, ${a.with_warning} with a warning. By rule: ${Object.entries(a.by_rule).map(([k, v]) =>
+        `${esc(k)} ${v.Violation}✗ ${v.Warning}⚠${v.Info ? ` ${v.Info}i` : ""}`).join(", ")} · NLI: ${esc(a.nli)} · LLM-checked ${a.llm_checked} · reviewed ${a.reviewed}
+      <span style="color:var(--muted)">(${esc(a.at || "")})</span>
+      <button id="ckAtomLlm" title="A5: the LLM judges the 40 highest-ranked atoms against their sentences (about 2 requests of the daily quota)">LLM check top 40</button></div>
+    <details open style="font-size:12px;margin-top:4px"><summary><b>Review first</b> (${a.review.length} atoms, highest priority)</summary>
+      <table style="font-size:11px;border-collapse:collapse;width:100%">${a.review.map(atomRow).join("")}</table></details>
+    <details style="font-size:12px;margin-top:4px"><summary><b>Random audit sample</b> (${a.audit.length} of the other atoms):
+      ${est.judged ? `${est.wrong} of ${est.judged} judged wrong; error rate of the unreviewed atoms 95 % CI ${ci[0]}–${ci[1]}` : "judge them to estimate the error rate of the atoms nobody reads"}</summary>
+      <table style="font-size:11px;border-collapse:collapse;width:100%">${a.audit.map(atomRow).join("")}</table></details>
+    <details style="font-size:12px;margin-top:4px"><summary>All violations (${a.violations.length})</summary>
+      <table style="font-size:11px;border-collapse:collapse;width:100%">${a.violations.map(atomRow).join("")}</table></details>`;
+}
+function bindAtoms(pane) {
+  pane.querySelectorAll("button[data-atom]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await fetch("/api/checks/atom-review", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: b.dataset.atom, verdict: b.dataset.verdict }) });
+    if (!r.ok) { alert(await r.text()); b.disabled = false; return; }
+    renderChecks();
+  });
+  const llm = pane.querySelector("#ckAtomLlm");
+  if (llm) llm.onclick = async () => {
+    if (!confirm("Ask the LLM about the 40 highest-ranked atoms? This uses about 2 requests of the daily quota.")) return;
+    await fetch("/api/checks/atom-llm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limit: 40 }) });
+    llm.textContent = "Running…";
+    const poll = async () => {
+      const s = await (await fetch("/api/checks")).json();
+      const st = pane.querySelector("#ckStatus");
+      if (st) st.textContent = s.status.text || "";
+      if (s.status.running) setTimeout(poll, 1500); else renderChecks();
+    };
+    poll();
+  };
+}
 
 async function renderChecks() {
   const pane = document.getElementById("checksPane");
@@ -2207,17 +2305,29 @@ async function renderChecks() {
     <div style="font-size:11px;color:var(--muted);margin-bottom:3px">${sub}</div>`;
   pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">Deterministic checks of this project, without an
       LLM. They run after each processing run; the button runs them now.
-      <button id="ckRun">${d.status.running ? "Running…" : "Run checks"}</button> <span id="ckStatus">${esc(d.status.text || "")}</span></p>
+      <button id="ckRun">${d.status.running ? "Running…" : "Run checks"}</button> <span id="ckStatus">${esc(d.status.text || "")}</span>
+      <button class="apGraphBtn" title="All approaches as a directed graph on the main screen; click one for the graph of its checks">🕸 Approach graph</button></p>
     ${head("Reproduced results", "Results of papers recomputed by code from the data the paper prints (examples/reproduce*.py). ⚠ = the code reproduces the paper, and some number the paper prints does not follow from its own data.")}
     ${reproHtml}
     ${head("Evidence sentences", "Every sentence the LLM quoted must be in the PDF. New papers: fabricated quotes are dropped before they reach the graph.")}
     ${evHtml}
-    ${head("Relation rules", "K1 numbers and K2 species of a relation must be written in its quotes; K3 weak quote; K4 the quote names neither end; K5 no quote; K6 the entity types at both ends must be allowed for the relation (domain / range in shapes/kg_relations.ttl); K7 one name must not be used for two disjoint entity types. SHACL rules in shapes/kg_claims.ttl.")}
+    ${head("Relation rules", "K1 numbers and K2 species of a relation must be written in its quotes; K3 weak quote; K4 the quote names neither end; K5 no quote; K6 the entity types at both ends must be allowed for the relation (domain / range in shapes/kg_relations.ttl); K7 one name must not be used for two disjoint entity types; K8 the quote names both ends but no word on the dependency path between them states the relation (spaCy) and the NLI model does not find it entailed; K9 the NLI model reads the quote as contradicting the relation (a hint only); K10 two names merged as one material are different molecules (OPSIN / RDKit InChIKey). Names include the abbreviations a paper defines (Schwartz–Hearst) and chemical names of the same molecule. SHACL rules in shapes/kg_claims.ttl.")}
     ${rulesHtml}
+    ${rules?.tools ? `<div style="font-size:11px;color:var(--muted);margin-top:3px">Tools: ${rules.tools.abbreviations} abbreviations defined in the papers ·
+      chemistry: ${esc(rules.tools.chemistry)} · dependency: ${esc(rules.tools.dependency)} · NLI: ${esc(rules.tools.nli)}${rules.k8 ? ` ·
+      K8 decided for ${rules.k8.decided} relations (both ends in one sentence), ${rules.k8.stated} with a relation word` : ""}</div>` : ""}
+    ${(rules?.synonym_conflicts || []).length ? `<details open style="font-size:12px;margin-top:6px"><summary><b style="color:#b91c1c">K10 wrong synonyms</b>: ${rules.synonym_conflicts.length} material name(s) merged with a different molecule</summary>
+      ${rules.synonym_conflicts.map(c => `<div style="margin:3px 0 3px 12px">✗ “${esc(c.alias)}” → ${c.node ? nodeA(c.node, c.canonical) : esc(c.canonical)}: ${esc(c.why)}
+        <span style="color:var(--muted)">(merged by ${esc(c.model || "unknown")})</span></div>`).join("")}
+      <div style="color:var(--muted);margin-left:12px">Undo the merge in 🔗 Merge synonyms.</div></details>` : ""}
     ${(rules?.type_clashes || []).length ? `<details style="font-size:12px;margin-top:6px"><summary><b>K7 type clashes</b>: ${rules.type_clashes.length} name(s) used for disjoint entity types</summary>
       ${rules.type_clashes.map(c => `<div style="margin:3px 0 3px 12px">⚠ <b>${esc(c.name)}</b>: ${Object.entries(c.types).map(([t, ids]) =>
         ids.map(id => `${nodeA(id, t)}`).join(", ")).join(" · ")}</div>`).join("")}
       <div style="color:var(--muted);margin-left:12px">Merge the two nodes (Merge synonyms) when they are the same thing, or keep both when the papers use the name in two senses.</div></details>` : ""}
+    ${head("Method atoms", "The methodology layer (atoms.py) is what generated code is built from, one line of Python per atom. A1 every number of an atom's code or action must be written in the sentences it cites; A2 the same for names (levels of theory, formulas); A3 all its sentences come from cited works or scanned pages (info); A4 the NLI model finds no cited sentence that entails the action; A5 the LLM judges the atom against its sentences (button, paid). Review order = risk × impact × weight: risk from inferred / described and A1–A5, impact = the share of the method's later atoms that read its outputs, weight = how many papers use the method. Your verdicts set the risk to 0 (correct) or 1 (wrong); verdicts on the random audit sample estimate the error rate of the atoms nobody read.")}
+    ${atomsHtml(d.atoms)}
+    ${head("Rate data", "Every rate constant, Arrhenius parameter, barrier, reaction enthalpy and bond energy written in the papers' text (rates.py; regular expressions, no LLM), with temperature, species, method and the sentence. k in cm³ molecule⁻¹ s⁻¹, energies in kJ/mol. Values in tables are not read (their columns are lost in the PDF text).")}
+    ${ratesHtml(d.rates)}
     ${head("Generated reactions", "Amine + OH reactions of examples/amine_oh_graph.py: atom, charge and spin balance and the literature rules R1-R7.")}
     ${rxHtml}
     <div id="ckDetail" style="margin-top:10px;border-top:1px solid var(--line, #ddd)"></div>`;
@@ -2243,6 +2353,8 @@ async function renderChecks() {
     bind(tbl);
   };
   if (rules) { pane.querySelector("#ckRule").onchange = drawRules; drawRules(); }
+  bindRates(pane, d.rates);
+  bindAtoms(pane);
   bind(pane);
   pane.querySelector("#ckRun").onclick = async () => {
     await fetch("/api/checks/run", { method: "POST" });
@@ -2268,6 +2380,244 @@ async function renderChecks() {
   };
 }
 
+
+// ---------- Approach graph and check graph (checks.approach_graph, checks.approach_validations) ----------
+// Both are drawn over the main graph (like the atomic layer); "← Main graph" goes back.
+let apNet = null, apgData = null;
+document.addEventListener("click", e => {
+  if (e.target.closest(".apGraphBtn")) { e.preventDefault(); openApproachGraph(); }
+});
+document.getElementById("apBack").onclick = () => {
+  document.getElementById("apView").hidden = true;
+  if (apNet) { apNet.destroy(); apNet = null; }
+};
+document.getElementById("apAll").onclick = () => openApproachGraph();
+const AP_COL = st => {
+  const b = REPRO_BADGE[st];
+  return b ? { background: b[2], border: b[1] } : { background: "#ffffff", border: "#9aa5b8" };
+};
+function apDraw(nodes, edges, onClick) {
+  if (apNet) { apNet.destroy(); apNet = null; }
+  const el = document.getElementById("apGraph");
+  el.innerHTML = "";
+  apNet = new vis.Network(el, { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) }, {
+    physics: false, interaction: { hover: true, tooltipDelay: 120 },
+    edges: { smooth: { type: "cubicBezier", forceDirection: "horizontal", roundness: 0.4 }, font: { size: 10, align: "middle" } },
+    nodes: { font: { size: 12, multi: "md" } },
+  });
+  apNet.on("click", p => { if (p.nodes[0] != null) onClick(p.nodes[0]); });
+  apNet.fit();
+}
+const apTip = html => { const d = document.createElement("div"); d.style.cssText = "max-width:420px;white-space:normal;font-size:12px"; d.innerHTML = html; return d; };
+
+async function openApproachGraph() {
+  const view = document.getElementById("apView");
+  view.hidden = false;
+  document.getElementById("apAll").hidden = true;
+  document.getElementById("apTitle").textContent = "Approaches";
+  document.getElementById("apInfo").innerHTML = "";
+  document.getElementById("apStats").textContent = "Loading…";
+  try { apgData = await (await fetch("/api/checks/approach-graph")).json(); }
+  catch (e) { document.getElementById("apStats").textContent = "Not loaded: " + errText(e); return; }
+  const g = apgData, stages = g.stages.length ? g.stages : [{ name: "", position: 1, description: "" }];
+  const col = {};
+  stages.forEach((s, k) => col[s.name] = k);
+  const nodes = [], rows = {};
+  stages.forEach((s, k) => nodes.push({ id: "stage:" + s.name, x: k * 340, y: -90, shape: "box", margin: 8,
+    label: `*${k + 1}. ${s.name || "Approaches"}*`, color: { background: "#eef2f7", border: "#c5cedb" }, font: { size: 13, multi: "md" },
+    title: apTip(esc(s.description || "")), fixed: true }));
+  g.approaches.forEach(a => {
+    const k = col[a.stage] ?? stages.length;
+    rows[k] = (rows[k] || 0) + 1;
+    const sym = REPRO_BADGE[a.status]?.[0] || "";
+    nodes.push({ id: "ap:" + a.name, x: k * 340, y: (rows[k] - 1) * 78, shape: "box", margin: 7, widthConstraint: { maximum: 230 },
+      label: `${sym ? sym + " " : ""}${wrapText(a.name, 30)}\n${a.papers} papers`, color: AP_COL(a.status), borderWidth: a.status === "reproduced" ? 3 : 1.5,
+      title: apTip(`<b>${esc(a.name)}</b><br>${esc(a.description)}<br><br>Reproduction: <b>${esc(a.status || "not checked")}</b>${a.reason ? ` (${esc(a.reason)})` : ""}<br>Click for the graph of its checks.`) });
+  });
+  const edges = g.edges.map((e, i) => ({ id: "e" + i, from: "ap:" + e.from, to: "ap:" + e.to, arrows: e.both ? "to, from" : "to",
+    width: 1 + Math.min(6, e.weight / 3), dashes: e.both, color: { color: e.both ? "#b6bfcc" : "#64748b", hover: "#2563eb" },
+    title: apTip(`<b>${esc(e.to)}</b> builds on <b>${esc(e.from)}</b>${e.both ? " (and the other way round about as much)" : ""}<br>
+      ${Object.entries(e.why).map(([r, n]) => `${esc(r)} ${n}`).join(", ")}${Object.keys(e.why_back).length ? `<br>back: ${Object.entries(e.why_back).map(([r, n]) => `${esc(r)} ${n}`).join(", ")}` : ""}`) }));
+  const n = st => g.approaches.filter(a => a.status === st).length;
+  document.getElementById("apStats").textContent = `${g.approaches.length} approaches, ${g.edges.length} links · reproduced ${n("reproduced")}, inconsistent ${n("inconsistent")}, partial ${n("partial")}, formula only ${n("formula only")}, not reproducible ${n("not reproducible")}`;
+  document.getElementById("apLegend").innerHTML = `${["reproduced", "inconsistent", "partial", "formula only", "not reproducible"].map(st => reproBadge(st) + " " + st).join(" · ")}
+    · white = not checked · A → B: B builds on A (B's papers cite A's, B's methods use / are based on / grounded in A's) · dashed ⇄: both ways · columns = pipeline stages`;
+  apDraw(nodes, edges, id => { if (String(id).startsWith("ap:")) openCheckGraph(String(id).slice(3)); });
+}
+
+async function openCheckGraph(name) {
+  document.getElementById("apAll").hidden = false;
+  document.getElementById("apTitle").textContent = name;
+  document.getElementById("apStats").textContent = "Loading the checks…";
+  document.getElementById("apInfo").innerHTML = "";
+  let v, rates = null;
+  try {
+    v = await (await fetch(`/api/checks/approach?name=${encodeURIComponent(name)}`)).json();
+    rates = (await (await fetch("/api/checks")).json()).rates;
+  } catch (e) { document.getElementById("apStats").textContent = "Not loaded: " + errText(e); return; }
+  const a = (apgData?.approaches || []).find(x => x.name === name) || {};
+  const ev = [];                                   // evidence of clickable nodes, by node id
+  const nodes = [], edges = [];
+  const add = (id, x, y, label, color, title, evidence, extra = {}) => {
+    nodes.push({ id, x, y, label, shape: "box", margin: 6, widthConstraint: { maximum: 260 }, color, title: apTip(title), ...extra });
+    if (evidence) ev[id] = evidence;
+  };
+  const link = (from, to, label = "") => edges.push({ from, to, arrows: "to", label, color: { color: "#94a3b8" } });
+  const GREEN = { background: "#dcfce7", border: "#15803d" }, RED = { background: "#fee2e2", border: "#b91c1c" },
+    AMBER = { background: "#fef3c7", border: "#b45309" }, GREY = { background: "#f3f4f6", border: "#9aa5b8" },
+    BLUE = { background: "#dbeafe", border: "#1d4ed8" };
+  add("A", 0, 0, `${REPRO_BADGE[a.status]?.[0] || ""} ${wrapText(name, 26)}`, AP_COL(a.status),
+    `<b>${esc(name)}</b><br>${esc(a.description || "")}<br>${v.papers.length} papers`, null, { borderWidth: 3, font: { size: 14 } });
+  // 1. reproduction: approach -> result of a paper -> each check
+  const rp = v.reproduction;
+  let y = 0;
+  const cats = [];
+  const repSt = approachRepro(name, { items: rp.items, not_reproducible: rp.not_reproducible ? [{ approach: name, reason: rp.not_reproducible }] : [] });
+  cats.push(["R", `Reproduction by code\n${repSt ? repSt.status : "not checked"}`, repSt ? AP_COL(repSt.status) : GREY,
+    rp.not_reproducible ? `Not reproducible here: ${esc(rp.not_reproducible)}` : "Results of its papers recomputed by code from the data the paper prints"]);
+  rp.items.forEach((it, i) => {
+    const iy = y; const id = "R" + i;
+    add(id, 560, iy, `${REPRO_BADGE[it.status]?.[0] || ""} ${wrapText(it.paper, 30)}\n(${it.level} level)`, AP_COL(it.status),
+      `<b>${esc(it.paper)}</b><br>${esc(it.what)}<br>Status: <b>${esc(it.status)}</b>`);
+    link("R", id, it.status === "reproduced" ? "✓ reproduced" : it.status);
+    it.checks.forEach((c, j) => {
+      const [sym, fg] = checkMark(c);
+      const col = c.ok === null ? GREY : c.minor ? AMBER : c.ok ? GREEN : RED;
+      add(`${id}c${j}`, 900, y, `${sym} ${wrapText(c.check, 34)}`, col,
+        `<b>${esc(c.check)}</b><br>${esc(c.detail || "")}<br>${checkMark(c)[2]}${(c.evidence || []).length ? "<br>Click: open the PDF at the sentence" : ""}`,
+        (c.evidence || [])[0]);
+      link(id, `${id}c${j}`);
+      y += 46;
+    });
+    y = Math.max(y, iy + 60) + 14;
+  });
+  // 2. evidence sentences
+  const E = v.evidence;
+  cats.push(["E", `Evidence sentences\n${E.quotes} quotes · ${E.weak} weak · ${E.fabricated} fabricated`,
+    E.fabricated ? RED : E.weak ? AMBER : GREEN, "Every quoted sentence of its papers must be in the PDF"]);
+  if (!E.flagged.length) { add("E0", 560, y, `✓ all ${E.quotes} quotes found in the PDFs`, GREEN, "No weak or fabricated quote"); link("E", "E0"); y += 60; }
+  E.flagged.slice(0, 12).forEach((b, i) => {
+    add("E" + (i + 1), 560, y, `${b.grade === "fabricated" ? "✗" : "⚠"} ${b.grade}: “${wrapText((b.quote || "").slice(0, 70), 34)}”`,
+      b.grade === "fabricated" ? RED : AMBER, `${esc(b.quote)}<br>${esc(b.paper || "")}<br>Click: open the PDF`, b);
+    link("E", "E" + (i + 1)); y += 50;
+  });
+  // 3. relation rules: approach -> rule -> relations with that rule
+  const ru = v.rules;
+  const byRule = {};
+  ru.rows.forEach(r => r.issues.forEach(i => (byRule[i.rule] ||= []).push([r, i])));
+  cats.push(["K", `Relation rules K1–K10\n${ru.relations} relations · ${ru.violations} violations · ${ru.warnings} warnings`,
+    ru.violations ? RED : ru.warnings ? AMBER : GREEN, "SHACL rules over every relation of its papers (Checks tab)"]);
+  if (!Object.keys(byRule).length) { add("K0", 560, y, `✓ no violation or warning`, GREEN, ""); link("K", "K0"); y += 60; }
+  Object.entries(byRule).forEach(([rule, list], k) => {
+    const sev = list.some(([, i]) => i.severity === "Violation");
+    const rid = "K" + (k + 1);
+    add(rid, 560, y, `${sev ? "✗" : "⚠"} ${rule}: ${list.length}`, sev ? RED : AMBER, list.map(([, i]) => esc(i.message)).slice(0, 1).join(""));
+    link("K", rid);
+    list.slice(0, 4).forEach(([r, i], j) => {
+      add(`${rid}r${j}`, 900, y, `${wrapText(`${r.source_label} —${r.relation}→ ${r.target_label}`, 36)}`, sev ? RED : AMBER,
+        `${esc(r.source_label)} —${esc(r.relation)}→ ${esc(r.target_label)}<br><b>${esc(i.value || "")}</b><br>“${esc(r.quote)}”<br>${esc(r.paper)}<br>Click: open the PDF`,
+        { file_hash: r.file_hash, paper: r.paper, quote: r.quote, loc: r.loc, page: r.page });
+      link(rid, `${rid}r${j}`); y += 46;
+    });
+    if (list.length > 4) { add(`${rid}more`, 900, y, `… ${list.length - 4} more (Approaches tab → Validations)`, GREY, ""); link(rid, `${rid}more`); y += 46; }
+    y += 10;
+  });
+  (ru.clashes || []).forEach((c, i) => {
+    add("T" + i, 560, y, `⚠ K7 ${wrapText(c.name, 30)}: ${Object.keys(c.types).join(" / ")}`, AMBER, "The same name is used for two disjoint entity types");
+    link("K", "T" + i); y += 50;
+  });
+  // 4. rate data of its papers
+  const pids = new Set(v.papers.map(p => p.id));
+  const rr = (rates?.records || []).filter(r => pids.has(r.paper_id) && ["k", "A", "arrhenius"].includes(r.quantity));
+  if (rr.length) {
+    cats.push(["D", `Rate data from its papers\n${rr.length} k values`, BLUE, "Rate constants written in its papers (rates.py)"]);
+    rr.slice(0, 8).forEach((r, i) => {
+      add("D" + i, 560, y, `${rateSi(r)}\n${(r.species || []).join(", ") || "?"}${r.with_oh ? " + OH" : ""}${r.T ? ` · ${r.T} K` : ""}`,
+        r.flags.some(f => /implausible|unreadable/.test(f)) ? AMBER : BLUE, `“${esc(r.quote)}”<br>${esc(r.paper)}<br>${esc(r.flags.join("; "))}<br>Click: open the PDF`, r);
+      link("D", "D" + i); y += 50;
+    });
+  }
+  // category column, spread over the height of the items
+  cats.forEach(([id, label, color, title], k) => {
+    add(id, 260, k * Math.max(90, y / Math.max(1, cats.length)), label, color, title, null, { borderWidth: 2, font: { size: 13 } });
+    link("A", id);
+  });
+  nodes.find(n => n.id === "A").y = (cats.length - 1) * Math.max(90, y / Math.max(1, cats.length)) / 2;
+  const nRep = rp.items.filter(i => i.status === "reproduced").length;
+  document.getElementById("apStats").textContent = `${v.papers.length} papers · ${rp.items.length} reproduced results (${nRep} fully) · ${E.quotes} quotes · ${ru.relations} relations`;
+  document.getElementById("apLegend").innerHTML = `<span style="color:#15803d">✓ passed / reproduced</span> · <span style="color:#b45309">≈ / ⚠ within uncertainty or warning</span>
+    · <span style="color:#b91c1c">✗ failed</span> · <span>– not checkable</span> · arrows: approach → check → item → detail · click an item with 📄 evidence to open the PDF`;
+  apDraw(nodes, edges, id => {
+    const e = ev[id];
+    if (e && e.file_hash) openEvidence(e);
+    const n = nodes.find(x => x.id === id);
+    document.getElementById("apInfo").innerHTML = n?.title ? n.title.innerHTML : "";
+  });
+}
+
+// ---------- Rate data (rates.py): rate constants and energies from the papers' text ----------
+const RATE_Q = { k: "k", A: "A (Arrhenius)", arrhenius: "k = A exp(B/T)", barrier: "barrier", enthalpy: "reaction enthalpy", bde: "bond energy" };
+const rateSi = r => r.si == null ? "–" : ["k", "A", "arrhenius"].includes(r.quantity)
+  ? r.si.toExponential(2).replace("e", " × 10^") : `${r.si.toFixed(1)} kJ/mol`;
+const rateLink = r => r.file_hash ? `<a href="#" class="rtLink" data-id="${r.id}" title="Open the PDF at this page with the sentence highlighted">📄 p. ${(r.loc ? r.loc.page : r.page) + 1}</a>` : "";
+function ratesHtml(rd) {
+  if (!rd) return `<p class="empty">Not read yet: press Run checks.</p>`;
+  const recs = rd.records;
+  const groups = (rd.groups || []).filter(g => g.records.length > 1 || g.papers > 1);
+  const qs = Object.keys(rd.by_quantity || {});
+  return `<div style="font-size:12px">${recs.length} values from ${rd.papers} of ${rd.papers_read} papers:
+      ${Object.entries(rd.by_quantity).map(([q, n]) => `${esc(RATE_Q[q] || q)} ${n}`).join(", ")}
+      <span style="color:var(--muted)">(${esc(rd.at || "")})</span></div>
+    ${groups.length ? `<details open style="font-size:12px;margin:4px 0"><summary><b>Same species + OH near 298 K</b>: ${groups.length} species with more than one value
+      (a spread above ×2 is marked)</summary><table style="font-size:11px;border-collapse:collapse;margin-left:10px">
+      <tr><th style="text-align:left;padding:1px 6px">species</th><th style="text-align:left;padding:1px 6px">values</th><th style="text-align:left;padding:1px 6px">k (cm³ molecule⁻¹ s⁻¹)</th><th style="text-align:left;padding:1px 6px">spread</th></tr>
+      ${groups.map(g => `<tr style="border-top:1px solid var(--line, #eee)"><td style="padding:1px 6px;vertical-align:top"><b>${esc(g.species)}</b></td>
+        <td style="padding:1px 6px;vertical-align:top">${g.records.length} from ${g.papers} paper(s)${g.T_unknown ? `<br><span style="color:var(--muted)">${g.T_unknown} without a temperature</span>` : ""}</td>
+        <td style="padding:1px 6px">${g.records.map(i => { const r = recs[i]; return `${rateSi(r)}${r.unc != null ? ` ± ${r.unc.toExponential(1)}` : ""}
+          <span style="color:var(--muted)">${esc(r.method || "?")}${r.flags.includes("cites another work") ? ", cited" : ""}</span> ${rateLink(r)}`; }).join("<br>")}</td>
+        <td style="padding:1px 6px;vertical-align:top;${g.spread > 2 ? "color:#b45309;font-weight:700" : ""}">×${g.spread.toFixed(2)}</td></tr>`).join("")}</table></details>` : ""}
+    <div style="font-size:12px;margin:3px 0">Show <select id="rtQ"><option value="">all quantities</option>
+      ${qs.map(q => `<option value="${esc(q)}">${esc(RATE_Q[q] || q)}</option>`).join("")}</select>
+      species <input id="rtS" placeholder="e.g. methylamine" style="width:140px">
+      <label><input type="checkbox" id="rtOH"> with OH only</label>
+      <label><input type="checkbox" id="rtOwn"> this paper's own values (no citation in the sentence)</label></div>
+    <table id="rtTbl" style="font-size:11px;border-collapse:collapse;width:100%"></table>`;
+}
+function bindRates(pane, rd) {
+  const tbl = pane.querySelector("#rtTbl");
+  if (!rd || !tbl) return;
+  const draw = () => {
+    const q = pane.querySelector("#rtQ").value, s = pane.querySelector("#rtS").value.trim().toLowerCase();
+    const oh = pane.querySelector("#rtOH").checked, own = pane.querySelector("#rtOwn").checked;
+    const rows = rd.records.filter(r => (!q || r.quantity === q) && (!oh || r.with_oh)
+      && (!own || !r.flags.includes("cites another work"))
+      && (!s || r.species.some(x => x.toLowerCase().includes(s)) || r.quote.toLowerCase().includes(s)));
+    tbl.innerHTML = `<tr><th style="text-align:left;padding:2px 4px">quantity</th><th style="text-align:left;padding:2px 4px">value</th>
+      <th style="text-align:left;padding:2px 4px">T / P</th><th style="text-align:left;padding:2px 4px">species</th>
+      <th style="text-align:left;padding:2px 4px">method</th><th style="text-align:left;padding:2px 4px">sentence</th></tr>` +
+      rows.slice(0, 400).map(r => `<tr style="border-top:1px solid var(--line, #eee);vertical-align:top">
+      <td style="padding:2px 4px;white-space:nowrap">${esc(RATE_Q[r.quantity] || r.quantity)}</td>
+      <td style="padding:2px 4px;white-space:nowrap"><b>${rateSi(r)}</b>${r.unc != null ? `<br>± ${["k", "A", "arrhenius"].includes(r.quantity) ? r.unc.toExponential(1) : r.unc.toFixed(1)}` : ""}
+        ${r.quantity === "arrhenius" && r.B != null ? `<br>B = ${r.B} K` : ""}<br><span style="color:var(--muted)">${esc(r.value)} ${esc(r.unit)}</span></td>
+      <td style="padding:2px 4px;white-space:nowrap">${r.T != null ? `${r.T} K` : "–"}${r.T_range ? `<br>${r.T_range[0]}–${r.T_range[1]} K` : ""}${r.P ? `<br>${esc(r.P)}` : ""}</td>
+      <td style="padding:2px 4px">${r.species.map(esc).join(", ") || "–"}${r.with_oh ? " <b>+ OH</b>" : ""}</td>
+      <td style="padding:2px 4px" title="${esc(r.method_words || "")}">${esc(r.method || "–")}</td>
+      <td style="padding:2px 4px">${r.flags.length ? `<span style="color:#b45309">${r.flags.map(esc).join("; ")}</span><br>` : ""}
+        <span style="color:var(--muted)">“${esc(r.quote.slice(0, 200))}${r.quote.length > 200 ? "…" : ""}”</span>
+        <br>${rateLink(r)} <span style="color:var(--muted)">${esc((r.paper || "").slice(0, 70))}</span></td></tr>`).join("") +
+      (rows.length > 400 ? `<tr><td colspan="6" class="empty">First 400 of ${rows.length}.</td></tr>` : "") +
+      (rows.length ? "" : `<tr><td colspan="6" class="empty">Nothing.</td></tr>`);
+    links(tbl);
+  };
+  // 📄 opens the PDF at the page with the sentence highlighted
+  const links = root => root.querySelectorAll(".rtLink").forEach(a => a.onclick = e => {
+    e.preventDefault();
+    openEvidence(rd.records[+a.dataset.id]);
+  });
+  ["#rtQ", "#rtS", "#rtOH", "#rtOwn"].forEach(id => pane.querySelector(id)[id === "#rtS" ? "oninput" : "onchange"] = draw);
+  links(pane);
+  draw();
+}
 
 // ---------- Daily automatic download (autodownload.py) ----------
 async function renderAutoDownload(box) {
@@ -2325,25 +2675,37 @@ async function renderRecommended() {
   let recs;
   try { recs = await (await fetch("/api/recommended")).json(); }
   catch (e) { pane.innerHTML = `<div class="notice">${esc(errText(e))}</div>`; return; }
-  const manual = recs.filter(r => r.manual), rest = recs.filter(r => !r.manual);
+  const group = g => recs.filter(r => (r.group || (r.manual ? "manual" : "other")) === g);
+  const fresh = group("new"), manual = group("manual"), rest = group("other");
   const link = r => r.url || (r.doi ? "https://doi.org/" + r.doi : "https://scholar.google.com/scholar?q=" + encodeURIComponent(r.title));
-  const row = (r, i) => `<div class="rec">
+  // where the paper fits: the pipeline stage and the approach it would serve (new = no method paper for it yet)
+  const where = r => (r.approaches || []).map(a => `<div class="recstage">
+      ${a.stage ? `<span class="stagechip">Stage ${a.position != null ? a.position : "?"}: ${esc(a.stage)}</span>`
+                : `<span class="stagechip" style="opacity:.6">stage not assigned yet</span>`}
+      → <b>${esc(a.name)}</b>${a.new ? ` <span class="newchip">new approach</span>` : ""}</div>`).join("")
+    || `<div class="recstage"><span class="stagechip" style="opacity:.6">no approach known</span></div>`;
+  const row = r => { const i = recs.indexOf(r); return `<div class="rec">
       ${r.manual ? `<a href="#" data-unmark="${esc(r.key)}" title="Remove from the download list" style="float:right">✕</a>`
                  : `<a href="#" data-mark="${i}" title="Put it on the download list (the Zotero import picks it up)" style="float:right">📌</a>`}
       <b>${i + 1}.</b> <a href="#" data-node="${esc(r.node)}" title="Show it in the graph">${esc(r.title)}</a>
       ${r.year ? `<span style="color:var(--muted)">(${esc(r.year)})</span>` : ""}
       <a href="${esc(link(r))}" target="_blank" title="Open the paper's page">↗</a>
-      <div class="why">${r.reasons.map(esc).join("<br>")}</div></div>`;
+      ${where(r)}
+      <div class="why"><b>Why:</b> ${r.reasons.map(esc).join("<br>")}</div></div>`; };
+  const section = (title, note, items) => `<div class="kv"><div class="k">${title} (${items.length})</div>
+      ${note ? `<div class="why" style="margin-bottom:4px">${note}</div>` : ""}
+      ${items.map(row).join("") || "<div class='why'>empty</div>"}</div>`;
   pane.innerHTML = `<div style="padding:8px 12px">
     <div id="autoDl"></div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:6px">Download these with your university access (or
       save them with the Zotero Connector into the project's collection); they are processed automatically. A paper
-      leaves this list once it is in the knowledge base. In the graph they are marked 📥.</div>
-    <div class="kv"><div class="k">📌 On the download list (${manual.length})</div>${manual.map(row).join("") || "<div class='why'>empty</div>"}</div>
-    <div class="kv"><div class="k">Recommended (${rest.length})</div>
-      <div class="why" style="margin-bottom:4px">Ranked by: details missing from the atomic steps of a key method
-        (method / data citations weigh most), then how many papers here cite it.</div>
-      ${rest.map((r, k) => row(r, manual.length + k)).join("")}</div></div>`;
+      leaves this list once it is in the knowledge base. In the graph they are marked 📥. Each paper shows the
+      pipeline stage and approach it would serve, and why it is recommended.</div>
+    ${section("🧭 New approaches for the algorithm pool",
+      "No paper of the project offers a method for these approaches yet; these works are cited where the papers describe them.", fresh)}
+    ${section("📌 On the download list", "", manual)}
+    ${section("Recommended", "Ranked by: details missing from the atomic steps of a key method (method / data citations weigh most), then how many papers here cite it.", rest)}
+    </div>`;
   pane.querySelectorAll("[data-node]").forEach(a => a.onclick = ev => { ev.preventDefault(); selectNode(a.dataset.node); });
   renderAutoDownload(pane.querySelector("#autoDl"));
   pane.querySelectorAll("[data-unmark]").forEach(a => a.onclick = async ev => {
@@ -2571,7 +2933,7 @@ async function summarize() {
     out.innerHTML = renderAnswer(done.answer)
       + (done.answer.includes("[~") ? `<div class="warnline">[~n]: no source from the model; the closest passage by meaning was added. Please check.</div>` : "")
       + (done.uncited ? `<div class="warnline">⚠ ${done.uncited} sentence(s) have no source and may not come from the papers.</div>` : "")
-      + `<div class="empty" style="font-size:12px">${Math.round((Date.now() - t0) / 1000)} s · [n] = passage n in the list above</div>`;
+      + `<div class="empty" style="font-size:12px">${Math.round((Date.now() - t0) / 1000)} s · [n] = passage n in the list above · answer by ${modelTag(done.model || "unknown", "This answer")}</div>`;
     out.querySelectorAll("a.cite").forEach(a => a.onclick = ev => { ev.preventDefault(); openPassage(+a.dataset.n); });
   } catch (e) {
     clearInterval(timer);
@@ -2678,7 +3040,8 @@ async function drawRoles() {
       paperRole[a.name] ? ` <i style="color:var(--muted)">(${esc(roleText(paperRole[a.name]))})</i>` : ""}</label>`).join("")
     + `<label title="Paragraphs with a role (e.g. problem, method) but no approach"><input type="checkbox" data-a="" ${rolesState.hidden.has("") ? "" : "checked"}>
        <span class="sw" style="background:#999"></span>role only</label>
-       <span style="color:var(--muted)">· dashed = sentences an approach was taken from · faded = not needed · click a box for details</span>`;
+       <span style="color:var(--muted)">· dashed = sentences an approach was taken from · faded = not needed · click a box for details</span>${
+       d.models ? ` <span style="color:var(--muted)">· labels by</span>${modelTag(d.models.paragraphs || d.models.sections, "These labels")}` : ""}`;
   legend.querySelectorAll("input[data-a]").forEach(cb => cb.onchange = () => {
     cb.checked ? rolesState.hidden.delete(cb.dataset.a) : rolesState.hidden.add(cb.dataset.a);
     drawRoles();
@@ -2700,7 +3063,8 @@ async function drawRoles() {
                              width: (r[2] - r[0]) / w * 100 + "%", height: (r[3] - r[1]) / h * 100 + "%" });
     if (b.first) e.innerHTML = `<span class="tag">${esc([shown.map(a => num[a]).join("+"), roleText(b.roles)].filter(Boolean).join(" · "))}</span>`;
     e.title = `${b.section ? "§ " + b.section + "\n" : ""}${shown.join("\n") || "(no approach)"}${
-      b.roles.length ? "\nRole: " + roleText(b.roles) : ""}${b.unneeded ? "\n(not needed for the approaches)" : ""}`;
+      b.roles.length ? "\nRole: " + roleText(b.roles) : ""}${b.unneeded ? "\n(not needed for the approaches)" : ""}${
+      b.model ? "\nLabelled by: " + b.model : ""}`;
     e.onclick = () => showRoleBox(b, color, num);
     pageDiv.appendChild(e);
   }
@@ -2713,14 +3077,14 @@ function showRoleBox(b, color, num) {
   const merged = [];
   for (const e of b.evidence) {
     const m = merged.find(x => x.text === e.text);
-    if (!m) merged.push({ text: e.text, uses: [`${kind[e.kind] || e.kind}${e.approach ? ": " + e.approach : ""}`] });
+    if (!m) merged.push({ text: e.text, model: e.model, uses: [`${kind[e.kind] || e.kind}${e.approach ? ": " + e.approach : ""}`] });
     else { const u = `${kind[e.kind] || e.kind}${e.approach ? ": " + e.approach : ""}`; if (!m.uses.includes(u)) m.uses.push(u); }
   }
   document.getElementById("pdfQuote").innerHTML = `<b>${esc(b.section ? "§ " + b.section : "Paragraph")}</b>
-    · role: ${esc(roleText(b.roles) || "—")}${b.how ? ` <span style="color:var(--muted)">(${esc(ROLE_HOW[b.how] || b.how)})</span>` : ""}
+    · role: ${esc(roleText(b.roles) || "—")}${b.how ? ` <span style="color:var(--muted)">(${esc(ROLE_HOW[b.how] || b.how)})</span>` : ""}${modelTag(b.model, "This label")}
     ${b.approaches.map(a => `<div><span class="sw" style="background:${color[a] || "#999"}"></span> ${esc(num[a] || "")} ${esc(a)}</div>`).join("")
       || `<div style="color:var(--muted)">no approach: the paragraph only has a role in the paper</div>`}
-    ${merged.map(e => `<div style="margin-top:4px">“${esc(e.text)}” <span style="color:var(--muted)">— ${esc(e.uses.join("; "))}</span></div>`).join("")}`;
+    ${merged.map(e => `<div style="margin-top:4px">“${esc(e.text)}” <span style="color:var(--muted)">— ${esc(e.uses.join("; "))}</span>${modelTag(e.model, "Choosing this sentence")}</div>`).join("")}`;
 }
 
 document.getElementById("pdfRoles").onclick = () => {

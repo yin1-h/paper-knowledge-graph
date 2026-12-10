@@ -529,7 +529,8 @@ def poll_batches():
                     if isinstance(res, Exception):
                         raise res
                     api = json.loads(kb.get_file(h)["meta_json"])
-                    ready.append((h, combine(api, extractor.gemini_response_to_dict(res, **_needs(api)))))
+                    ready.append((h, combine(api, extractor.gemini_response_to_dict(res, **_needs(api),
+                                                                                   llm_model=b.get("model") or ""))))
                 except Exception as e:
                     traceback.print_exc()
                     _fail(h, e)
@@ -590,6 +591,8 @@ def combine(api: dict, llm: dict) -> dict:
               "key_findings", "limitations", "relations", "entity_mentions"):
         meta[k] = llm[k]
     meta["roles"] = llm.get("roles", [])
+    # provenance: the model that read the paper (summary, methods, entities, relations, roles, key references)
+    meta["llm_model"] = llm.get("llm_model") or extractor.UNKNOWN
     if llm.get("paragraphs"):
         meta["paragraphs"] = llm["paragraphs"]   # paragraph labels, stored apart by ingest (paragraphs.py)
 
@@ -643,7 +646,7 @@ def ingest(h, meta: dict, struct=None):
     if struct:
         kb.set_structure(pid, struct)
         if labels:
-            paragraphs.save(pid, labels, struct)   # which approach / role each paragraph serves
+            paragraphs.save(pid, labels, struct, meta.get("llm_model"))   # which approach / role each paragraph serves
     segments.adopt(h, pid)   # literature-layer labels made before the extraction (text input)
     atomize_paper(h, pid)   # its methods' steps -> one-line operations with their sentences (atoms.py)
     search.index_paper(pid, h, f["path"])  # bottom layer: paragraphs + full-text index

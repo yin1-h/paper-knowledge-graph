@@ -14,6 +14,7 @@ import copy
 import json
 import os
 import re
+import threading
 import time
 
 # Fixed entity and relation types (for papers on algorithms, machine learning, LLMs and parts of the sciences)
@@ -276,6 +277,28 @@ def gemini_client(timeout_ms=None):
 
 # ---------- Requests through LiteLLM (any provider) ----------
 
+# Provenance: the model that actually produced a piece of generated content (after any FALLBACK_MODELS step) is
+# stored with it, so the UI and the MCP tools can show which model wrote what. Content stored before this was
+# recorded shows UNKNOWN.
+UNKNOWN = "unknown"
+_used = threading.local()   # per thread: the model of the last successful request (complete, deep.py, llm_local)
+
+
+def record_model(name: str):
+    """Remember the model that just produced an answer in this thread (read with last_model)."""
+    _used.name = name
+
+
+def last_model() -> str:
+    """The exact model id that answered the last successful LLM request of this thread ("" if none yet)."""
+    return getattr(_used, "name", "") or ""
+
+
+def model_of(d, key: str = "model") -> str:
+    """The stored model id of a dict (d[key]), or UNKNOWN for content stored before models were recorded."""
+    return (d.get(key) if isinstance(d, dict) else None) or UNKNOWN
+
+
 EXTRACT_TIMEOUT_S = 5 * 60  # wait at most 5 minutes per model for one paper, never hang forever
 _skip_until = {}  # model name -> timestamp: models that failed recently are tried last
 
@@ -349,7 +372,8 @@ def _trace_metadata(task: str, label: str) -> dict:
 def complete(messages, task, json_schema=None, timeout_s=60, max_tokens=None, reasoning=None,
              on_try=lambda name: None, label: str = "") -> str:
     """One chat completion with the task's model; on overload / timeout / used-up quota the next model of
-    FALLBACK_MODELS is tried. Returns the text (JSON text when json_schema is given). `label` (e.g. the PDF
+    FALLBACK_MODELS is tried. Returns the text (JSON text when json_schema is given); the model that answered is
+    then last_model(). `label` (e.g. the PDF
     file name) only names the request in Langfuse."""
     import litellm
     litellm.drop_params = True  # settings a model does not support are left out instead of failing
@@ -392,6 +416,7 @@ def complete(messages, task, json_schema=None, timeout_s=60, max_tokens=None, re
                 raise RuntimeError("Output was cut off (paper too long)")
             if not choice.message.content:
                 raise RuntimeError(f"The LLM returned no content (finish_reason={choice.finish_reason})")
+            record_model(name)   # provenance: the candidate that answered, not just the configured one
             return choice.message.content
 
 
@@ -423,18 +448,18 @@ def extract_paper(pdf_bytes: bytes, need_refs=False, need_title=False, on_status
         ]}]
     text = complete(messages, "extract", build_schema(need_refs, need_title, approaches), timeout_s=EXTRACT_TIMEOUT_S,
                     max_tokens=64000, on_try=lambda name: on_status("The LLM is reading the paper..."), label=label)
-    return parse_output(text, need_refs, need_title)
+    return {**parse_output(text, need_refs, need_title), "llm_model": last_model()}
 
 
-def gemini_response_to_dict(response, need_refs, need_title) -> dict:
-    """A Batch result (Gemini API response) -> dict."""
+def gemini_response_to_dict(response, need_refs, need_title, llm_model: str = "") -> dict:
+    """A Batch result (Gemini API response) -> dict. llm_model: the model the batch was submitted to."""
     from google.genai import types
     finish = response.candidates[0].finish_reason if response.candidates else None
     if finish == types.FinishReason.MAX_TOKENS:
         raise RuntimeError("Output was cut off (paper too long)")
     if not response.text:
         raise RuntimeError(f"The LLM returned no content (finish_reason={finish})")
-    return parse_output(response.text, need_refs, need_title)
+    return {**parse_output(response.text, need_refs, need_title), "llm_model": llm_model or UNKNOWN}
 
 
 # ---------- Batch (half price, up to 24 hours) ----------

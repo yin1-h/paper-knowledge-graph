@@ -36,6 +36,7 @@ PAPERS_DIR = Path("papers")  # the user puts PDFs here
 OLD_PDF_DIR = Path("pdfs")   # older versions stored PDFs by hash here; moved to PAPERS_DIR on start
 _lock = threading.Lock()     # several jobs may write at the same time
 changes = {"n": 0}           # incremented on every write, so the in-memory vector cache knows when to reload
+UNKNOWN = "unknown"          # model of LLM content stored before models were recorded (same as extractor.UNKNOWN)
 
 # Name of the edge between a paper and each kind of entity
 PAPER_EDGE = {"task": "addresses", "theory": "uses_theory", "dataset": "uses_dataset", "metric": "evaluated_with",
@@ -327,6 +328,7 @@ def add_paper(meta: dict, file_name: str, file_hash: str, mentions: list) -> str
         # 2. Paper node (if it already exists as someone's reference, it is "upgraded" to a full node here)
         _upsert_node(conn, pid, "paper", meta["title"], {
             "in_kb": True, "year": meta["year"], "doi": meta["doi"],
+            "llm_model": meta.get("llm_model") or UNKNOWN,   # the model that extracted this paper's content
             "citation_count": cites["citation_count"], "summary": meta["summary"],
             "roles": list(dict.fromkeys(r["role"] for r in meta["roles"])),
         })
@@ -535,10 +537,18 @@ def update_mention_positions(pid, positions):
 # ---------- Reading ----------
 
 def list_papers():
+    """Papers of the knowledge base, newest first; llm_model: the model that extracted the paper's content
+    ("unknown" for papers processed before models were recorded)."""
     with _connect() as conn:
-        rows = conn.execute("SELECT id, title, year, venue, citation_count, file_name, added_at "
+        rows = conn.execute("SELECT id, title, year, venue, citation_count, file_name, added_at, "
+                            "json_extract(metadata_json, '$.llm_model') AS llm_model "
                             "FROM papers ORDER BY added_at DESC").fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "llm_model": r["llm_model"] or UNKNOWN} for r in rows]
+
+
+def paper_models() -> dict:
+    """{paper id: the model that extracted it}: the provenance of every node and edge, which come from papers."""
+    return {p["id"]: p["llm_model"] for p in list_papers()}
 
 
 def get_paper(pid: str):
@@ -548,6 +558,7 @@ def get_paper(pid: str):
         return None
     out = dict(row)
     out["metadata"] = json.loads(out.pop("metadata_json"))
+    out["llm_model"] = out["metadata"].get("llm_model") or UNKNOWN   # provenance of the extracted content
     return out
 
 
@@ -608,4 +619,6 @@ def get_graph():
         if (e["source"], e["target"], e["relation"]) in refs:
             e["references"] = refs[(e["source"], e["target"], e["relation"])]
     _annotate(nodes, edges)
-    return {"nodes": nodes, "edges": edges}
+    # provenance: nodes and edges come from papers (edge "papers", node per-paper props); this maps each paper to the
+    # model that extracted it
+    return {"nodes": nodes, "edges": edges, "models": paper_models()}

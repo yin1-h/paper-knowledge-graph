@@ -41,6 +41,22 @@ ex:K6 a sh:NodeShape ; sh:targetClass ex:Claim ; sh:severity sh:Warning ;
                 FILTER (NOT EXISTS { ?spec ex:domainType ?s } || NOT EXISTS { ?spec ex:rangeType ?t })
                 BIND (CONCAT(?s, " -> ", ?t) AS ?value) }""" ] .
 
+# K8: both ends in one quoted sentence, no relation word on the dependency path between them and no NLI entailment
+ex:K8 a sh:NodeShape ; sh:targetClass ex:Claim ;
+    sh:property [ sh:severity sh:Warning ; sh:path ex:relationNotStated ; sh:maxCount 0 ;
+        sh:message "K8 relation: the quote names both ends but no word between them states this relation" ] .
+
+# K9: the NLI model reads the quote as contradicting the relation (a hint only: the model often misreads
+# abbreviations and paraphrased labels)
+ex:K9 a sh:NodeShape ; sh:targetClass ex:Claim ;
+    sh:property [ sh:severity sh:Info ; sh:path ex:nliContradiction ; sh:maxCount 0 ;
+        sh:message "K9 NLI: the quote contradicts the relation (natural-language inference)" ] .
+
+# K10: two names merged as one material are different molecules (OPSIN / RDKit InChIKey or formula atoms)
+ex:K10 a sh:NodeShape ; sh:targetClass ex:Synonym ;
+    sh:property [ sh:severity sh:Violation ; sh:path ex:differentMolecule ; sh:maxCount 0 ;
+        sh:message "K10 synonym: the merged names are different molecules" ] .
+
 # K7: one name, one entity type (the types are disjoint; "concept" and "keyword" are not counted)
 ex:K7 a sh:NodeShape ; sh:targetClass ex:Name ;
     sh:property [ sh:severity sh:Warning ; sh:path ex:entityType ; sh:maxCount 1 ;

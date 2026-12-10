@@ -272,7 +272,8 @@ def merges():
 
 @app.get("/api/aliases")
 def aliases(type: str, label: str):
-    return canon.aliases_of(type, label)
+    """The names merged into this node, each with the model that decided the merge: [{"alias", "model"}]."""
+    return canon.aliases_with_models(type, label)
 
 
 
@@ -310,9 +311,10 @@ def pdf_roles(file_hash: str):
     titles = {s["n"]: s["title"] for s in struct["sections"]}
     evidence = {}
     with kb._connect() as conn:
-        for r in conn.execute("SELECT approach, kind, para, text FROM approach_evidence WHERE paper_key IN (?, ?)",
-                              (pid, file_hash)):
-            evidence.setdefault(r["para"], []).append({"approach": r["approach"], "kind": r["kind"], "text": r["text"]})
+        for r in conn.execute("SELECT approach, kind, para, text, model FROM approach_evidence "
+                              "WHERE paper_key IN (?, ?)", (pid, file_hash)):
+            evidence.setdefault(r["para"], []).append({"approach": r["approach"], "kind": r["kind"], "text": r["text"],
+                                                       "model": r["model"] or extractor.UNKNOWN})
     unit_of = {}
     for u in seg.get("units", {}).values():
         first, last = u["paras"]
@@ -321,6 +323,8 @@ def pdf_roles(file_hash: str):
     # paragraph labels (paragraphs.py, judged from the paragraph itself) win over the section labels; a paper that
     # has them leaves out the paragraphs the model gave no label
     labels = paragraphs.by_paragraph(pid)
+    # provenance: the model of the paragraph labels, or of the section labels (segments.py)
+    seg_model, para_model = extractor.model_of(seg), paragraphs.model(pid) if labels else ""
     boxes = []
     for p in struct["paragraphs"]:
         u = unit_of.get(p["n"]) or {}
@@ -331,7 +335,8 @@ def pdf_roles(file_hash: str):
                 continue
             if lab["evidence"] and lab["from"] <= p["n"] <= lab["to"] and \
                     lab["evidence"][:60] in (p.get("text") or ""):
-                ev.append({"approach": ", ".join(lab["approaches"]), "kind": "paragraph", "text": lab["evidence"]})
+                ev.append({"approach": ", ".join(lab["approaches"]), "kind": "paragraph", "text": lab["evidence"],
+                           "model": para_model})
             names = list(dict.fromkeys(lab["approaches"]))
             roles, how = lab["roles"], "paragraph"
         else:
@@ -343,9 +348,11 @@ def pdf_roles(file_hash: str):
             boxes.append({"para": p["n"], "first": k == 0, "page": part["page"], "bbox": part["bbox"],
                           "section": titles.get(p["section"], ""), "approaches": names,
                           "roles": roles, "how": how, "evidence": ev,
+                          "model": para_model if how == "paragraph" else seg_model,
                           "unneeded": u.get("how") == "unneeded"})
     used = sorted({a for b in boxes for a in b["approaches"]}, key=lambda a: index.get(a, 999))
     return {"paper": pid, "boxes": boxes, "paper_approaches": seg.get("approaches", {}), "paragraph_labels": bool(labels),
+            "models": {"sections": seg_model, **({"paragraphs": para_model} if labels else {})},
             "approaches": [{"name": a, "i": index.get(a, len(order)), "stage": stage.get(a, "")} for a in used]}
 
 
@@ -474,6 +481,12 @@ def checks_by_approach():
     return checks.by_approach()
 
 
+@app.get("/api/checks/approach-graph")
+def checks_approach_graph():
+    """All approaches as a directed graph (stages, reproduction status, which approach builds on which)."""
+    return checks.approach_graph()
+
+
 @app.get("/api/checks/approach")
 def checks_approach(name: str):
     """Every validation one approach went through, with its evidence (paper, page, quote, highlight position)."""
@@ -488,6 +501,40 @@ def checks_run():
     if checks.status["running"]:
         return {"started": False}
     threading.Thread(target=checks.run, daemon=True).start()
+    return {"started": True}
+
+
+@app.post("/api/checks/atom-review")
+def checks_atom_review(body: dict):
+    """An expert's verdict on one atom of the methodology layer: {key, verdict: correct | wrong | unclear, note}."""
+    import atomcheck
+    try:
+        v = atomcheck.record_review(body.get("key", ""), body.get("verdict", ""), body.get("note", ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    atomcheck.run()   # new risk and ranking (A1-A4 are cached, a few seconds)
+    return v
+
+
+@app.post("/api/checks/atom-llm")
+def checks_atom_llm(body: dict):
+    """A5: the LLM judges the highest-ranked atoms against their sentences (paid; about one request per 20 atoms)."""
+    import atomcheck
+    if checks.status["running"]:
+        return {"started": False}
+
+    def work():
+        checks.status["running"] = True
+        try:
+            atomcheck.llm_review(int(body.get("limit", 40)), progress=lambda t: checks.status.update(text=t))
+        except Exception as e:  # quota used up, no model: shown in the status line
+            checks.status["text"] = f"LLM check stopped: {e}"
+            return
+        finally:
+            checks.status["running"] = False
+        checks.status["text"] = ""
+
+    threading.Thread(target=work, daemon=True).start()
     return {"started": True}
 
 
