@@ -77,13 +77,19 @@ def init_table():
     with kb._lock, kb._connect() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS segments (paper_id TEXT PRIMARY KEY, json TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS segment_approaches (name TEXT PRIMARY KEY, description TEXT)")
-        # the pipeline that reaches the project's goal: ordered stages; every approach belongs to one stage, and the
-        # approaches of one stage are parallel alternatives (assign_stages)
+        # the pipeline that reaches the project's goal: ordered stages (assign_stages). An approach can serve
+        # several stages (e.g. one that both generates and screens candidates, or a method reused in a later stage):
+        # approach <-> stage is many-to-many (segment_approach_stages); approaches of one stage are alternatives
         conn.execute("CREATE TABLE IF NOT EXISTS segment_stages (name TEXT PRIMARY KEY, description TEXT, "
                      "position INTEGER)")
+        conn.execute("CREATE TABLE IF NOT EXISTS segment_approach_stages (approach TEXT, stage TEXT, "
+                     "PRIMARY KEY (approach, stage))")
         cols = {r[1] for r in conn.execute("PRAGMA table_info(segment_approaches)")}
         if "stage" not in cols:
             conn.execute("ALTER TABLE segment_approaches ADD COLUMN stage TEXT")
+        if not conn.execute("SELECT 1 FROM segment_approach_stages LIMIT 1").fetchone():   # from the old 1:1 column
+            conn.execute("INSERT OR IGNORE INTO segment_approach_stages (approach, stage) "
+                         "SELECT name, stage FROM segment_approaches WHERE stage IS NOT NULL AND stage != ''")
         if "basis" not in cols:   # "described": a library sentence describes the procedure; "inferred": the model
             conn.execute("ALTER TABLE segment_approaches ADD COLUMN basis TEXT")   # inferred it from mechanisms etc.
         # provenance: the exact LLM that named an approach / a stage / chose an evidence sentence (NULL: stored
@@ -111,10 +117,17 @@ def get(pid):
 
 
 def approaches():
+    """[{"name", "description", "stages" (all stages it serves, in pipeline order), "stage" (the first of them),
+    "basis", "model"}]."""
     init_table()
     with kb._connect() as conn:
-        return [{**dict(r), "model": r["model"] or UNKNOWN} for r in conn.execute(
-            "SELECT name, description, stage, basis, model FROM segment_approaches ORDER BY rowid")]
+        links = {}
+        for r in conn.execute("SELECT l.approach, l.stage FROM segment_approach_stages l "
+                              "JOIN segment_stages s ON s.name = l.stage ORDER BY s.position"):
+            links.setdefault(r["approach"], []).append(r["stage"])
+        rows = conn.execute("SELECT name, description, basis, model FROM segment_approaches ORDER BY rowid").fetchall()
+    return [{**dict(r), "stages": links.get(r["name"], []), "stage": (links.get(r["name"]) or [None])[0],
+             "model": r["model"] or UNKNOWN} for r in rows]
 
 
 def stages():
@@ -130,19 +143,21 @@ STAGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["s
                                           "required": ["name", "description"],
                                           "properties": {"name": {"type": "string"}, "description": {"type": "string"}}}},
     "assign": {"type": "array", "items": {"type": "object", "additionalProperties": False,
-                                          "required": ["approach", "stage"],
-                                          "properties": {"approach": {"type": "string"}, "stage": {"type": "string"}}}}}}
+                                          "required": ["approach", "stages"],
+                                          "properties": {"approach": {"type": "string"},
+                                                         "stages": {"type": "array", "items": {"type": "string"}}}}}}}
 
 
-def assign_stages(on_status=lambda text: None) -> int:
-    """Give every approach without a stage its stage (1 LLM request, LAYER_MODEL; nothing when all have one): the
-    ordered stages of the pipeline that reaches the project's goal (e.g. generate candidates -> screen -> validate
-    -> derive rates -> compare with experiments), existing stages kept, new ones only when none fits. Approaches
-    of one stage are parallel alternatives. Returns the number of approaches assigned."""
+def assign_stages(on_status=lambda text: None, redo=False) -> int:
+    """Give every approach without a stage the stages it serves (1 LLM request, LAYER_MODEL; nothing when all have
+    one): the ordered stages of the pipeline that reaches the project's goal (e.g. generate candidates -> screen ->
+    validate -> derive rates -> compare with experiments), existing stages kept, new ones only when none fits. An
+    approach may serve one stage or several; approaches of one stage are parallel alternatives. redo: assign all
+    approaches again (existing stage names kept). Returns the number of approaches assigned."""
     from extractor import generate_text
     apps, old = approaches(), stages()
     names = {s["name"] for s in old}
-    todo = [a for a in apps if not a.get("stage") or a["stage"] not in names]
+    todo = apps if redo else [a for a in apps if not a["stages"]]
     if not todo:
         return 0
     goal = project_goal()
@@ -155,11 +170,14 @@ def assign_stages(on_status=lambda text: None) -> int:
         "stages from the goal and the approaches only, not from a standard scheme. Approaches that are alternatives to "
         "each other (one could "
         "use one instead of the other) belong to the SAME stage; an approach that consumes another's output belongs "
-        "to a later stage. Assign every approach to exactly one stage, by its exact name.\n" +
+        "to a later stage. Assign every approach to EVERY stage it serves, by the stages' exact names: usually one, "
+        "but an approach that does the work of two stages, or that is used again in a later stage, gets all of them; "
+        "do not add a stage to an approach only because it is related to that stage.\n" +
         ("Keep these existing stages with their exact names and order; add a stage only if an approach fits none:\n" +
          "\n".join(f"{s['position']}. {s['name']}: {s['description']}" for s in old) + "\n" if old else "") +
         "\nApproaches:\n" + "\n".join(f"- {a['name']}: {a['description']}" +
-                                       (f" [stage: {a['stage']}]" if a.get("stage") in names else "") for a in apps))
+                                       (f" [stages: {', '.join(a['stages'])}]" if a["stages"] and not redo else "")
+                                       for a in apps))
     on_status(f"Arranging {len(apps)} approaches into pipeline stages (1 LLM request)...")
     out = json.loads(generate_text(prompt, json_schema=STAGE_SCHEMA, timeout_ms=180_000, task="layer"))
     used = last_model()
@@ -176,10 +194,16 @@ def assign_stages(on_status=lambda text: None) -> int:
         conn.executemany("INSERT INTO segment_stages (name, description, position, model) VALUES (?,?,?,?)",
                          [(name, desc.get(name, ""), i + 1, old_model[name] if name in old_model else used)
                           for i, name in enumerate(order)])
+        todo_names = {t["name"] for t in todo}
         for a in out["assign"]:
-            if a["stage"] in valid and any(t["name"] == a["approach"] for t in todo):
-                conn.execute("UPDATE segment_approaches SET stage=? WHERE name=?", (a["stage"], a["approach"]))
+            got = [st for st in a["stages"] if st in valid]
+            if got and a["approach"] in todo_names:
+                conn.execute("DELETE FROM segment_approach_stages WHERE approach=?", (a["approach"],))
+                conn.executemany("INSERT OR IGNORE INTO segment_approach_stages (approach, stage) VALUES (?,?)",
+                                 [(a["approach"], st) for st in got])
+                conn.execute("UPDATE segment_approaches SET stage=? WHERE name=?", (got[0], a["approach"]))
                 n += 1
+        conn.execute("DELETE FROM segment_approach_stages WHERE stage NOT IN (SELECT name FROM segment_stages)")
     kb.changes["n"] += 1
     return n
 
@@ -221,6 +245,7 @@ def _reset_outdated():
             conn.execute("DELETE FROM segment_approaches")
             conn.execute("DELETE FROM approach_evidence")
             conn.execute("DELETE FROM segment_stages")
+            conn.execute("DELETE FROM segment_approach_stages")
 
 
 # ---------- Steps 1 and 2: by rule ----------
@@ -785,6 +810,7 @@ def matrix() -> dict:
     """The approach x role table and the algorithm pool: per approach its description, per role the papers that
     play it for this approach, and the methods, datasets and metrics whose mentions lie in its sections."""
     rows = {a["name"]: {"name": a["name"], "description": a["description"], "stage": a.get("stage"),
+                        "stages": a["stages"],
                         "basis": a.get("basis") or "inferred", "model": a["model"], "papers": {r: [] for r in ROLE_LIST},
                         **{v: Counter() for v in POOL_TYPES.values()}} for a in approaches()}
     with kb._connect() as conn:
@@ -836,7 +862,9 @@ def approach_nodes() -> dict:
                 if name in names:
                     nodes.setdefault(ref, set()).add(name)
     order = {a["name"]: i for i, a in enumerate(apps)}
-    return {"approaches": [{"name": a["name"], "stage": a.get("stage"), "basis": a.get("basis") or "inferred",
+    return {"stages": [s["name"] for s in stages()],
+            "approaches": [{"name": a["name"], "stage": a.get("stage"), "stages": a["stages"],
+                            "basis": a.get("basis") or "inferred",
                             "model": a["model"]} for a in apps],
             "nodes": {k: sorted(v, key=order.get) for k, v in nodes.items()}}
 

@@ -550,8 +550,14 @@ def checks_apply_evidence():
 # ---------- Atomic layer of a method (atoms.py): steps -> one-line operations, as a hypergraph ----------
 @app.get("/api/atoms/list")
 def atoms_list():
+    """The methods with an atomic layer, each with "code": how many of its atoms have an implementing function
+    (codelinks.py)."""
     import atoms
-    return atoms.listing()
+    import codelinks
+    done = {}
+    for x in codelinks.implementations():
+        done.setdefault((x["paper_id"], x["method"]), set()).add(x["atom"])
+    return [{**r, "code": len(done.get((r["paper_id"], r["method"]), ()))} for r in atoms.listing()]
 
 
 @app.get("/api/atoms")
@@ -559,6 +565,14 @@ def atoms_get(paper_id: str, method: str):
     import atoms
     d = atoms.get(paper_id, method)
     return {"atoms": d, "graph": atoms.subgraph(d) if d else None}
+
+
+@app.get("/api/atoms/code")
+def atoms_code(paper_id: str, method: str):
+    """The functions that implement the atoms of a method (codelinks.py: @atom decorators in the project's
+    code_dirs), by atom id."""
+    import codelinks
+    return {"dirs": [str(d) for d in codelinks.code_dirs()], "atoms": codelinks.for_method(paper_id, method)}
 
 
 @app.post("/api/atoms/build")

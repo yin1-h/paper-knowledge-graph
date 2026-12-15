@@ -183,8 +183,12 @@ def approach_status(name: str, rep: dict) -> dict:
     return {"status": "not reproducible", "reason": nr["reason"], "items": 0} if nr else {"status": None, "items": 0}
 
 
+METHODS_SHOWN = 8   # methods of an approach's algorithm pool shown in the graph's approach layer (most-mentioned first)
+
+
 def approach_graph(per_approach: int = 3) -> dict:
-    """All approaches as a directed graph: stages in order, each approach with its reproduction status; an arrow A -> B
+    """The approach layer of the main graph: stages in order; each approach with all stages it serves (many-to-many),
+    its reproduction status and the method nodes of its algorithm pool; an arrow A -> B
     when B builds on A in the knowledge graph: B's papers cite A's papers, or B's methods use / are based on /
     are grounded in A's (relations uses, based_on, improves_on, grounded_in, part_of, uses_method ...). A node shared
     by several approaches counts 1 / (n_A * n_B). Only the net direction of a pair and each approach's strongest
@@ -227,6 +231,7 @@ def approach_graph(per_approach: int = 3) -> dict:
         keep |= {(p["from"], p["to"]) for p in mine[:per_approach]}
     rep = _read("reproductions.json") or {}
     apps = [{"name": a["name"], "description": a.get("description", ""), "stage": a.get("stage"),
+             "stages": a.get("stages", []), "pool": a.get("methods", [])[:METHODS_SHOWN],
              "papers": len({p["id"] for ps in a["papers"].values() for p in ps}),
              "methods": len(a["papers"].get("method", [])), **approach_status(a["name"], rep)} for a in m["approaches"]]
     return {"approaches": apps, "stages": m.get("stages", []),

@@ -221,11 +221,6 @@
 
   #atomView { position: absolute; inset: 0; z-index: 5; background: var(--bg); display: flex; flex-direction: column; }
   #atomView[hidden] { display: none; }
-  #apView { position: absolute; inset: 0; z-index: 6; background: var(--bg); display: flex; flex-direction: column; }
-  #apView[hidden] { display: none; }
-  #apBar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel);
-           border-bottom: 1px solid var(--border); flex-wrap: wrap; font-size: 13px; }
-  #apGraph { flex: 1 1 0; min-height: 0; position: relative; overflow: hidden; }
   #atomBar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel);
              border-bottom: 1px solid var(--border); flex-wrap: wrap; font-size: 13px; }
   #atomLegend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); padding: 4px 12px; }
@@ -237,8 +232,13 @@
             background: rgba(255,255,255,.88); padding: 6px 10px; border-radius: 8px; pointer-events: none; }
   #legend b { display: inline-block; min-width: 24px; color: var(--text); }
   #graph3d { position: absolute; inset: 0; z-index: 1; background: #f7f8fb; }
-  #view3dBox { position: absolute; top: 8px; right: 140px; z-index: 3; font-size: 12px; }
-  #view3dBox button { font-size: 12px; padding: 3px 9px; }
+  #layerBox { position: absolute; right: 12px; bottom: 10px; z-index: 3; display: flex; flex-direction: column; gap: 3px;
+    background: var(--panel); border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 6px; min-width: 128px; }
+  #layerBox button { font-size: 12px; padding: 3px 9px; text-align: left; }
+  #layerBox button.on { background: #2563eb; color: #fff; border-color: #2563eb; }
+  #layerBox .lbHead { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  #menuList { display: flex; flex-direction: column; gap: 3px; border-bottom: 1px solid var(--line, #ddd); padding-bottom: 5px; }
+  #menuList[hidden] { display: none; }
   #legend3d { position: absolute; left: 12px; top: 10px; z-index: 2; font-size: 12px; color: var(--muted); line-height: 1.7;
               background: rgba(255,255,255,.9); padding: 6px 10px; border-radius: 8px; }
   #legend3d .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
@@ -315,23 +315,17 @@ Tick files or folders to process only those, or to move them into a new project.
           <option value="benchmark">benchmark</option>
           <option value="review">review</option>
         </select></label>
-      <label style="font-size:13px" title="Concepts: every method, problem, theory ... as its own node. Papers: each paper of this project is one node (supernode) that holds its concepts; papers are linked by citations, shared references and shared concepts. Double-click a paper to open or close it. Claims: the findings of papers in this project and the citing sentences of other papers that support, dispute or use them (citation statements).">Graph level:
+      <label style="display:none" title="Concepts: every method, problem, theory ... as its own node. Papers: each paper of this project is one node (supernode) that holds its concepts; papers are linked by citations, shared references and shared concepts. Double-click a paper to open or close it. Claims: the findings of papers in this project and the citing sentences of other papers that support, dispute or use them (citation statements).">Graph level:
         <select id="levelSel">
           <option value="concepts" selected>concepts</option>
           <option value="papers">papers (supernodes)</option>
           <option value="claims">claims (findings)</option>
+          <option value="approaches">approaches</option>
         </select></label>
       <div id="linkOpts" class="filters" style="font-size:13px">Links:
         <label title="Paper A cites paper B (dashed arrow)"><input type="checkbox" data-link="cites" checked>cites</label>
         <label title="Bibliographic coupling: both papers cite the same works; a work counts more the fewer papers here cite it"><input type="checkbox" data-link="coupling" checked>shared references</label>
         <label title="Both papers have the same concepts (methods, problems, theories ...). Only topical similarity: two papers can share a concept without being related"><input type="checkbox" data-link="shares">topic similarity</label>
-      </div>
-      <div class="btnrow">
-        <button id="methodBtn">📘 Methodologies</button>
-      </div>
-      <div class="btnrow">
-        <button id="canonBtn" title="Merge different spellings of the same entity (abbreviation / full name / formula ...) into one node">🔗 Merge synonyms</button>
-        <button id="rdfBtn" title="Download the knowledge graph as RDF Turtle, with paper types (FaBiO), structure (DoCO / DEO), mentions (MiTO) and citations (CiTO / C4O)">⬇ Export RDF</button>
       </div>
     </details>
   </div>
@@ -357,18 +351,6 @@ Tick files or folders to process only those, or to move them into a new project.
     </div>
     <div id="atomGraph"></div>
   </div>
-  <!-- approaches as a directed graph, and the checks of one approach (checks.approach_graph / approach_validations) -->
-  <div id="apView" hidden>
-    <div id="apBar">
-      <button id="apBack">&larr; Main graph</button>
-      <button id="apAll" hidden>&larr; All approaches</button>
-      <b id="apTitle"></b>
-      <span id="apStats" style="color:var(--muted);font-size:12px"></span>
-    </div>
-    <div id="apLegend" style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);padding:4px 12px"></div>
-    <div id="apInfo" style="font-size:12px;padding:0 12px;max-height:120px;overflow:auto"></div>
-    <div id="apGraph"></div>
-  </div>
   <label id="freezeBox" title="Stop the nodes from moving: the layout is computed once, then stays still (you can still drag nodes)">
     <input type="checkbox" id="freeze"> Freeze layout</label>
   <div id="legend">
@@ -377,7 +359,21 @@ Tick files or folders to process only those, or to move them into a new project.
     <div><b>◆</b> core methodology (stressed by a paper)</div>
     <div><b>◆◆</b> method proposed by a paper</div>
   </div>
-  <div id="view3dBox"><button id="view3dBtn" title="All three layers stacked in 3D: claims on top, papers in the middle, concepts at the bottom. Drag to turn, scroll to zoom, right-drag to move; click a node for its details">🧊 3D layers</button></div>
+  <!-- bottom right: the layers of the knowledge graph, and a vertical menu (export etc.); the left side holds only filters -->
+  <div id="layerBox">
+    <div id="menuList" hidden>
+      <button id="methodBtn" title="The methodologies of the project's papers">📘 Methodologies</button>
+      <button id="mergesBtn" title="Synonyms merged so far. Merging runs by itself after new papers are processed (pipeline.finish_when_idle)">🔗 Synonym merges</button>
+      <button id="rdfBtn" title="Download the knowledge graph as RDF Turtle, with paper types (FaBiO), structure (DoCO / DEO), mentions (MiTO) and citations (CiTO / C4O)">⬇ Export RDF</button>
+    </div>
+    <button id="menuBtn" title="Menu">☰ Menu</button>
+    <div class="lbHead">Layer</div>
+    <button data-level="concepts" title="Every method, problem, theory ... as its own node">Concepts</button>
+    <button data-level="papers" title="Each paper of this project is one node (supernode) that holds its concepts; double-click a paper to open or close it">Papers</button>
+    <button data-level="claims" title="The findings of papers in this project and the citing sentences that support, dispute or use them">Claims</button>
+    <button data-level="approaches" title="Pipeline stages, the approaches that serve them (one approach can serve several stages), the methods each approach uses and its checks. Click an approach for its papers and validations, double-click it to unfold its checks; double-click a method for its atomic steps and their code">Approaches</button>
+    <button id="view3dBtn" title="All three layers stacked in 3D: claims on top, papers in the middle, concepts at the bottom. Drag to turn, scroll to zoom, right-drag to move; click a node for its details">🧊 3D layers</button>
+  </div>
   <div id="graph3d" hidden></div>
   <div id="legend3d" hidden>
     <div><b>Top</b>: claims (findings) <span class="sw" style="background:#e0a030"></span></div>
@@ -823,13 +819,13 @@ async function buildApproachFilter(data) {
   apData = data;
   if (!apData || !apData.approaches.length) { box.innerHTML = ""; return; }
   // layer 1: the stages of the pipeline (a checkbox switches the whole stage), layer 2: the approaches of the stage
-  const stages = [];
-  apData.approaches.forEach(a => {
-    const k = a.stage || "no stage";
+  const stages = (apData.stages || []).map(name => ({ name, items: [] }));   // in pipeline order
+  apData.approaches.forEach(a => (a.stages && a.stages.length ? a.stages : ["no stage"]).forEach(k => {   // every stage it serves
     let g = stages.find(x => x.name === k);
     if (!g) stages.push(g = { name: k, items: [] });
     g.items.push(a);
-  });
+  }));
+  for (let k = stages.length - 1; k >= 0; k--) if (!stages[k].items.length) stages.splice(k, 1);   // stages without approaches
   const count = name => Object.values(apData.nodes).filter(xs => xs.includes(name)).length;
   box.innerHTML = `<div style="font-size:12px;margin-bottom:2px">Approaches by stage:
       <label style="display:inline"><input type="checkbox" id="apColour" ${apColour ? "checked" : ""}> colour by approach</label>
@@ -1143,6 +1139,7 @@ function superView() {
 // paper is in this project, the finding of that paper it is about. A claim node is such a finding; an edge
 // "citing paper -> claim" groups the sentences of one paper about it, coloured by their stance.
 const claimLevel = () => document.getElementById("levelSel").value === "claims";
+const approachLevel = () => document.getElementById("levelSel").value === "approaches";
 const STANCES = {
   dispute: { types: ["disagreesWith", "critiques"], color: "#c43d3d", label: "disputes" },
   support: { types: ["confirms", "citesAsEvidence"], color: "#2e8b57", label: "supports" },
@@ -1329,6 +1326,8 @@ function toggle3d() {
   ["graph3d", "legend3d"].forEach(id => document.getElementById(id).hidden = !on);
   ["legend", "freezeBox"].forEach(id => document.getElementById(id).style.visibility = on ? "hidden" : "");
   document.getElementById("view3dBtn").textContent = on ? "◻ Back to 2D" : "🧊 3D layers";
+  document.getElementById("view3dBtn").classList.toggle("on", on);
+  syncLayerButtons();
   if (on) draw3d().catch(e => { alert(e.message); toggle3d(); });
   else { if (graph3d) graph3d.pauseAnimation(); draw(); }
   if (on && graph3d) graph3d.resumeAnimation();
@@ -1339,11 +1338,12 @@ document.getElementById("crossLinks").onchange = () => draw3d();
 function draw() {
   renderPaperList();
   if (view3dOn()) return draw3d();
-  const { visNodes, visEdges, edges } = claimLevel() ? claimView() : superLevel() ? superView() : conceptView();
+  if (approachLevel() && !apgData) { loadApproachLayer().then(() => { if (approachLevel()) draw(); }); return; }
+  const { visNodes, visEdges, edges } = approachLevel() ? approachView() : claimLevel() ? claimView() : superLevel() ? superView() : conceptView();
   shownEdges = edges;  // vis edge ids are indexes into this array
   nodesDS = new vis.DataSet(visNodes); edgesDS = new vis.DataSet(visEdges);
   // paper boxes are large: more room between them in the supernode view
-  const forces = superLevel() || claimLevel() ? { gravitationalConstant: -300, springLength: 280, avoidOverlap: 1 }
+  const forces = superLevel() || claimLevel() || approachLevel() ? { gravitationalConstant: -300, springLength: 280, avoidOverlap: 1 }
                               : { gravitationalConstant: -60, springLength: 110, avoidOverlap: 0 };
   if (!network) {
     network = new vis.Network(document.getElementById("graph"), { nodes: nodesDS, edges: edgesDS }, {
@@ -1356,13 +1356,20 @@ function draw() {
     // "Freeze layout": compute the layout once, then switch the simulation off
     network.on("stabilizationIterationsDone", () => { if (frozen()) network.setOptions({ physics: { enabled: false } }); });
     network.on("click", p => {
-      if (p.nodes.length) String(p.nodes[0]).startsWith("claim|") ? showClaim(p.nodes[0]) : showDetail(p.nodes[0]);
+      const id = p.nodes.length ? String(p.nodes[0]) : "";
+      if (id.startsWith("ap|")) showApproach(id.slice(3));
+      else if (id.startsWith("stage|")) showStage(id.slice(6));
+      else if (id.startsWith("chk|")) showCheckItem(id);
+      else if (p.nodes.length) id.startsWith("claim|") ? showClaim(p.nodes[0]) : showDetail(p.nodes[0]);
       else if (p.edges.length) {
         const e = shownEdges[p.edges[0]];
+        if (e && e.kind === "layer") return showLayerEdge(e);
         e.kind === "statement" ? showStatement(e) : e.kind === "findingOf" ? showDetail(e.target) : e.kind ? showSuperEdge(e) : showEdge(e);
       }
     });
     network.on("doubleClick", p => {   // supernode view: open or close a paper; a method: enter its atomic steps
+      const id = p.nodes.length ? String(p.nodes[0]) : "";
+      if (id.startsWith("ap|")) return toggleApproachChecks(id.slice(3));   // approach layer: unfold / fold its checks
       const n = p.nodes.length && graphData.nodes.find(x => x.id === p.nodes[0]);
       if (n && n.type === "method") return enterSupernode(n);
       if (!superLevel() || !n || n.type !== "paper" || !n.in_kb) return;
@@ -1373,6 +1380,7 @@ function draw() {
     network.setOptions({ physics: { enabled: true, forceAtlas2Based: forces } });  // lay out the new data, frozen again afterwards
     network.setData({ nodes: nodesDS, edges: edgesDS });
   }
+  syncLayerButtons();
   document.getElementById("stats").textContent = claimLevel() && !visNodes.length
     ? "no claims yet: a finding appears when a paper of this project cites another paper of it about that finding"
     : `${visNodes.length} nodes · ${visEdges.length} edges`;
@@ -1710,7 +1718,8 @@ function renderAtoms(d) {
     physics: false, interaction: { hover: true, tooltipDelay: 150 },
     edges: { smooth: { type: "cubicBezier", forceDirection: "horizontal" } },
   });
-  atomNet._A = A; atomNet._ds = nodesDS;
+  atomNet._A = A; atomNet._ds = nodesDS; atomNet._code = {};
+  loadAtomCode(atomCur.pid, atomCur.method, atomsAll);
   atomNet._single = new Map();   // step n -> original look of its only atom while the step is shown as a supernode
   atomNet.on("click", p => {
     const id = p.nodes[0];
@@ -1770,6 +1779,24 @@ function evidenceBlock(ids, ev) {
     <div class="src">[${e.id}] <a href="#" data-id="${esc(e.paper_id)}">${esc(e.paper)}</a>${e.page ? `, p. ${e.page}` : ""}${e.section ? ` · ${esc(e.section)}` : ""}${e.hop ? ` · via citation (hop ${e.hop})` : ""}</div></div>`).join("");
 }
 
+// the functions that implement the atoms (codelinks.py: @atom(paper=, method=, id=) in the project's code_dirs)
+async function loadAtomCode(pid, method, atomsAll) {
+  const net = atomNet;
+  let d = null;
+  try { const r = await fetch(`/api/atoms/code?paper_id=${encodeURIComponent(pid)}&method=${encodeURIComponent(method)}`); d = r.ok ? await r.json() : null; } catch (e) {}
+  if (!d || net !== atomNet) return;
+  net._code = d.atoms; net._codeDirs = d.dirs;
+  const done = atomsAll.filter(a => d.atoms[a.id]).length;
+  document.getElementById("atomStats").insertAdjacentHTML("beforeend",
+    ` · <span style="color:${done === atomsAll.length ? "#2e8b57" : "#c0392b"}" title="functions with @atom(...) in ${esc(d.dirs.join(", ") || "no code folder set (projects.json: code_dirs)")}">code: ${done} of ${atomsAll.length} atoms</span>`);
+  atomsAll.forEach(a => { if (d.atoms[a.id]) { const n = net._ds.get(a.id); net._ds.update({ id: a.id, label: "</> " + n.label }); } });
+}
+function codeBlock(list) {
+  if (!list || !list.length) return `<span style="color:#c0392b">No function implements this atom yet.</span>`;
+  return list.map(x => `<div style="margin-bottom:8px"><b>${esc(x.function)}()</b> ·
+    <a href="vscode://file/${encodeURI(x.file.replace(/\\/g, "/"))}:${x.line}" title="open in VS Code">${esc(x.file)}:${x.line}</a>
+    <details open><summary>source</summary><div class="atomCode" style="white-space:pre">${esc(x.source)}</div></details></div>`).join("");
+}
 function showAtom(A, ev, id) {
   const s = A.steps.find(x => x.atoms.some(a => a.id === id)), a = s.atoms.find(x => x.id === id);
   const el = showTab("detail");
@@ -1777,6 +1804,7 @@ function showAtom(A, ev, id) {
     <h3>${esc(a.action)}</h3>
     ${kv("Method / step", `${esc(A.method)} · step ${s.n}: ${esc(s.text)}`)}
     ${kv("Code (one line)", `<div class="atomCode">${esc(a.code)}</div>`)}
+    ${kv("Implementation", codeBlock((atomNet && atomNet._code || {})[a.id]))}
     ${kv("Hyperedge", `<b>in:</b> ${a.inputs.map(esc).join(", ") || "–"}<br><b>out:</b> ${a.outputs.map(esc).join(", ") || "–"}`)}
     ${a.missing ? kv("Missing detail", `<span style="color:#d9480f">${esc(a.missing)}</span>`) : ""}
     ${kv("Evidence", evidenceBlock(a.evidence, ev))}`;
@@ -1868,9 +1896,10 @@ function showSuperEdge(e) {
 function showMerges(merges) {
   const el = showTab("detail");
   el.innerHTML = `<span class="tag" style="background:#5a6f8f;color:#fff">Synonyms</span>
-    <h3>Merged synonyms (${merges.length} groups)</h3>
-    <p class="empty" style="font-size:12px">Candidates come from an acronym rule and local vectors; one LLM request decides
-      the canonical names. Names with different numbers (e.g. NMC811 / NMC622) are never merged.</p>
+    <h3>Merged synonyms (${merges.length} groups, most recent first)</h3>
+    <p class="empty" style="font-size:12px">Merging runs by itself after new papers are processed (once per processing run).
+      Candidates come from an acronym rule and local vectors; one LLM request decides the canonical names. Names with
+      different numbers (e.g. NMC811 / NMC622) are never merged.</p>
     ${merges.map(m => `<div class="ref"><b>${esc(m.canonical)}</b> <span class="tag">${LABELS[m.type] || m.type}</span>${modelTag(m.model || "unknown", "This merge")}
       <div class="r">← ${m.aliases.map(esc).join(", ")}</div></div>`).join("") || "<p class='empty'>Nothing to merge.</p>"}`;
 }
@@ -1931,8 +1960,9 @@ async function renderApproaches() {
   // The pipeline: the project's stages in order (segments.assign_stages), each with its approaches - approaches of one
   // stage are parallel alternatives, a later stage consumes the output of an earlier one
   const stageList = (m.stages || []).length ? m.stages : [{ name: "", description: "", position: 1 }];
-  const inStage = s => m.approaches.map((a, i) => [a, i]).filter(([a]) => (m.stages || []).length ? a.stage === s.name : true);
-  const unstaged = (m.stages || []).length ? m.approaches.map((a, i) => [a, i]).filter(([a]) => !m.stages.some(s => s.name === a.stage)) : [];
+  // an approach can serve several stages: it is listed in each of them
+  const inStage = s => m.approaches.map((a, i) => [a, i]).filter(([a]) => (m.stages || []).length ? (a.stages || []).includes(s.name) : true);
+  const unstaged = (m.stages || []).length ? m.approaches.map((a, i) => [a, i]).filter(([a]) => !m.stages.some(s => (a.stages || []).includes(s.name))) : [];
   const methodsOf = a => a.papers.method.length + a.papers.benchmark.length;   // usable methods and data
   const chip = ([a, i]) => `<span class="apChip" data-a="${i}" title="${esc(a.description)}" style="display:inline-block;
     margin:2px 3px;padding:2px 7px;border-radius:10px;cursor:pointer;font-size:11px;border:1px solid #2563eb;
@@ -1954,7 +1984,7 @@ async function renderApproaches() {
         ${m.roles.map(r => cell(a, i, r)).join("")}</tr>`;
   const stageHead = s => s.name ? `<tr><td colspan="${m.roles.length + 1}" style="padding:7px 4px 3px;font-weight:600;
         font-size:12px;color:#2563eb;border-bottom:2px solid #2563eb">${s.position}. ${esc(s.name)}</td></tr>` : "";
-  pane.innerHTML = `<button class="apGraphBtn" style="margin:6px 0" title="All approaches as a directed graph on the main screen: which approach builds on which, coloured by reproduction; click one for the graph of its checks">🕸 Approach graph</button>
+  pane.innerHTML = `<button class="apLayerBtn" style="margin:6px 0" title="Show the approach layer of the graph: stages, approaches, their methods and checks">🕸 Show in the graph</button>
     <p style="font-size:12px;color:var(--muted);margin:6px 0">The pipeline that reaches the project's
     goal: stages in order, each with its approaches (algorithm families; approaches of one stage are alternatives).
     Below, per stage, approach × the role papers play for it: a number = papers, darker = more,
@@ -2006,7 +2036,7 @@ async function renderApproaches() {
     }
   });
   pane.querySelectorAll(".apChip").forEach(ch => ch.onclick = () => {   // a chip in the pipeline: its row in the table
-    const td = pane.querySelector(`.apName[data-a="${ch.dataset.a}"]`);
+    const td = pane.querySelector(`.apName[data-a="${ch.dataset.a}"]`);   // (the first row, when it serves several stages)
     td.click();
     td.scrollIntoView({ behavior: "smooth", block: "center" });
   });
@@ -2306,7 +2336,7 @@ async function renderChecks() {
   pane.innerHTML = `<p style="font-size:12px;color:var(--muted);margin:6px 0">Deterministic checks of this project, without an
       LLM. They run after each processing run; the button runs them now.
       <button id="ckRun">${d.status.running ? "Running…" : "Run checks"}</button> <span id="ckStatus">${esc(d.status.text || "")}</span>
-      <button class="apGraphBtn" title="All approaches as a directed graph on the main screen; click one for the graph of its checks">🕸 Approach graph</button></p>
+      <button class="apLayerBtn" title="Show the approach layer of the graph">🕸 Show in the graph</button></p>
     ${head("Reproduced results", "Results of papers recomputed by code from the data the paper prints (examples/reproduce*.py). ⚠ = the code reproduces the paper, and some number the paper prints does not follow from its own data.")}
     ${reproHtml}
     ${head("Evidence sentences", "Every sentence the LLM quoted must be in the PDF. New papers: fabricated quotes are dropped before they reach the graph.")}
@@ -2319,7 +2349,7 @@ async function renderChecks() {
     ${(rules?.synonym_conflicts || []).length ? `<details open style="font-size:12px;margin-top:6px"><summary><b style="color:#b91c1c">K10 wrong synonyms</b>: ${rules.synonym_conflicts.length} material name(s) merged with a different molecule</summary>
       ${rules.synonym_conflicts.map(c => `<div style="margin:3px 0 3px 12px">✗ “${esc(c.alias)}” → ${c.node ? nodeA(c.node, c.canonical) : esc(c.canonical)}: ${esc(c.why)}
         <span style="color:var(--muted)">(merged by ${esc(c.model || "unknown")})</span></div>`).join("")}
-      <div style="color:var(--muted);margin-left:12px">Undo the merge in 🔗 Merge synonyms.</div></details>` : ""}
+      <div style="color:var(--muted);margin-left:12px">The merges are listed under ☰ Menu → 🔗 Synonym merges.</div></details>` : ""}
     ${(rules?.type_clashes || []).length ? `<details style="font-size:12px;margin-top:6px"><summary><b>K7 type clashes</b>: ${rules.type_clashes.length} name(s) used for disjoint entity types</summary>
       ${rules.type_clashes.map(c => `<div style="margin:3px 0 3px 12px">⚠ <b>${esc(c.name)}</b>: ${Object.entries(c.types).map(([t, ids]) =>
         ids.map(id => `${nodeA(id, t)}`).join(", ")).join(" · ")}</div>`).join("")}
@@ -2381,178 +2411,230 @@ async function renderChecks() {
 }
 
 
-// ---------- Approach graph and check graph (checks.approach_graph, checks.approach_validations) ----------
-// Both are drawn over the main graph (like the atomic layer); "← Main graph" goes back.
-let apNet = null, apgData = null;
+// ---------- Approach layer of the main graph (checks.approach_graph, checks.approach_validations) ----------
+// Stages form the pipeline spine (top row, in order). An approach links to EVERY stage it serves (many-to-many),
+// to the method nodes of its algorithm pool (the same nodes as in the concept layer: double-click one for its atomic
+// steps and their code) and to the approaches it builds on. Double-click an approach to unfold its checks in place.
+let apgData = null, apTable = null;
+const apOpen = new Set();          // approaches whose checks are unfolded
+const apChecks = {};               // approach name -> {nodes, edges, ev} of its checks
+let apRates = null;
 document.addEventListener("click", e => {
-  if (e.target.closest(".apGraphBtn")) { e.preventDefault(); openApproachGraph(); }
+  if (e.target.closest(".apLayerBtn")) { e.preventDefault(); setLevel("approaches"); }
 });
-document.getElementById("apBack").onclick = () => {
-  document.getElementById("apView").hidden = true;
-  if (apNet) { apNet.destroy(); apNet = null; }
-};
-document.getElementById("apAll").onclick = () => openApproachGraph();
 const AP_COL = st => {
   const b = REPRO_BADGE[st];
   return b ? { background: b[2], border: b[1] } : { background: "#ffffff", border: "#9aa5b8" };
 };
-function apDraw(nodes, edges, onClick) {
-  if (apNet) { apNet.destroy(); apNet = null; }
-  const el = document.getElementById("apGraph");
-  el.innerHTML = "";
-  apNet = new vis.Network(el, { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) }, {
-    physics: false, interaction: { hover: true, tooltipDelay: 120 },
-    edges: { smooth: { type: "cubicBezier", forceDirection: "horizontal", roundness: 0.4 }, font: { size: 10, align: "middle" } },
-    nodes: { font: { size: 12, multi: "md" } },
-  });
-  apNet.on("click", p => { if (p.nodes[0] != null) onClick(p.nodes[0]); });
-  apNet.fit();
-}
 const apTip = html => { const d = document.createElement("div"); d.style.cssText = "max-width:420px;white-space:normal;font-size:12px"; d.innerHTML = html; return d; };
 
-async function openApproachGraph() {
-  const view = document.getElementById("apView");
-  view.hidden = false;
-  document.getElementById("apAll").hidden = true;
-  document.getElementById("apTitle").textContent = "Approaches";
-  document.getElementById("apInfo").innerHTML = "";
-  document.getElementById("apStats").textContent = "Loading…";
-  try { apgData = await (await fetch("/api/checks/approach-graph")).json(); }
-  catch (e) { document.getElementById("apStats").textContent = "Not loaded: " + errText(e); return; }
-  const g = apgData, stages = g.stages.length ? g.stages : [{ name: "", position: 1, description: "" }];
-  const col = {};
-  stages.forEach((s, k) => col[s.name] = k);
-  const nodes = [], rows = {};
-  stages.forEach((s, k) => nodes.push({ id: "stage:" + s.name, x: k * 340, y: -90, shape: "box", margin: 8,
-    label: `*${k + 1}. ${s.name || "Approaches"}*`, color: { background: "#eef2f7", border: "#c5cedb" }, font: { size: 13, multi: "md" },
-    title: apTip(esc(s.description || "")), fixed: true }));
-  g.approaches.forEach(a => {
-    const k = col[a.stage] ?? stages.length;
-    rows[k] = (rows[k] || 0) + 1;
-    const sym = REPRO_BADGE[a.status]?.[0] || "";
-    nodes.push({ id: "ap:" + a.name, x: k * 340, y: (rows[k] - 1) * 78, shape: "box", margin: 7, widthConstraint: { maximum: 230 },
-      label: `${sym ? sym + " " : ""}${wrapText(a.name, 30)}\n${a.papers} papers`, color: AP_COL(a.status), borderWidth: a.status === "reproduced" ? 3 : 1.5,
-      title: apTip(`<b>${esc(a.name)}</b><br>${esc(a.description)}<br><br>Reproduction: <b>${esc(a.status || "not checked")}</b>${a.reason ? ` (${esc(a.reason)})` : ""}<br>Click for the graph of its checks.`) });
-  });
-  const edges = g.edges.map((e, i) => ({ id: "e" + i, from: "ap:" + e.from, to: "ap:" + e.to, arrows: e.both ? "to, from" : "to",
-    width: 1 + Math.min(6, e.weight / 3), dashes: e.both, color: { color: e.both ? "#b6bfcc" : "#64748b", hover: "#2563eb" },
-    title: apTip(`<b>${esc(e.to)}</b> builds on <b>${esc(e.from)}</b>${e.both ? " (and the other way round about as much)" : ""}<br>
-      ${Object.entries(e.why).map(([r, n]) => `${esc(r)} ${n}`).join(", ")}${Object.keys(e.why_back).length ? `<br>back: ${Object.entries(e.why_back).map(([r, n]) => `${esc(r)} ${n}`).join(", ")}` : ""}`) }));
-  const n = st => g.approaches.filter(a => a.status === st).length;
-  document.getElementById("apStats").textContent = `${g.approaches.length} approaches, ${g.edges.length} links · reproduced ${n("reproduced")}, inconsistent ${n("inconsistent")}, partial ${n("partial")}, formula only ${n("formula only")}, not reproducible ${n("not reproducible")}`;
-  document.getElementById("apLegend").innerHTML = `${["reproduced", "inconsistent", "partial", "formula only", "not reproducible"].map(st => reproBadge(st) + " " + st).join(" · ")}
-    · white = not checked · A → B: B builds on A (B's papers cite A's, B's methods use / are based on / grounded in A's) · dashed ⇄: both ways · columns = pipeline stages`;
-  apDraw(nodes, edges, id => { if (String(id).startsWith("ap:")) openCheckGraph(String(id).slice(3)); });
+async function loadApproachLayer() {
+  try {
+    const [g, t] = await Promise.all([fetch("/api/checks/approach-graph").then(r => r.json()), fetch("/api/approaches").then(r => r.json())]);
+    apgData = g; apTable = t;
+    await loadAtomIndex(true);
+  } catch (e) { apgData = { approaches: [], stages: [], edges: [] }; apTable = { approaches: [], roles: [], stages: [] }; }
 }
 
-async function openCheckGraph(name) {
-  document.getElementById("apAll").hidden = false;
-  document.getElementById("apTitle").textContent = name;
-  document.getElementById("apStats").textContent = "Loading the checks…";
-  document.getElementById("apInfo").innerHTML = "";
-  let v, rates = null;
+// atomic steps of a method node and how many have code (atom index: /api/atoms/list)
+function methodAtomInfo(n) {
+  if (!atomIndex || !n) return null;
+  let atoms = 0, code = 0;
+  Object.keys(n.summaries || {}).forEach(pid => {
+    const r = atomIndex[pid + "|" + n.label.toLowerCase()] ||
+      Object.values(atomIndex).find(v => v.paper_id === pid && v.method.toLowerCase().includes(n.label.toLowerCase()));
+    if (r) { atoms += r.atoms; code += r.code || 0; }
+  });
+  return atoms ? { atoms, code } : null;
+}
+
+function approachView() {
+  const g = apgData || { approaches: [], stages: [], edges: [] };
+  const q = document.getElementById("search").value.trim().toLowerCase();
+  const shown = g.approaches.filter(a => !apHidden.has(a.name) && (!q || a.name.toLowerCase().includes(q)
+    || (a.pool || []).some(m => m.label.toLowerCase().includes(q))));
+  const names = new Set(shown.map(a => a.name));
+  const nodes = [], edges = [], have = new Set();
+  const node = x => { if (!have.has(x.id)) { have.add(x.id); nodes.push(x); } };
+  // edges: what a click shows (shownEdges); vis edge id = its index there
+  const edge = (from, to, opts, info) => { edges.push({ kind: "layer", ...info }); return { id: edges.length - 1, from, to, ...opts }; };
+  const visEdges = [];
+  g.stages.forEach((s, k) => {
+    node({ id: "stage|" + s.name, label: `${s.position}. ${wrapText(s.name, 24)}`, shape: "box", margin: 9,
+      x: k * 460, y: -460, fixed: { x: true, y: true }, color: { background: "#1d2330", border: "#1d2330" },
+      font: { color: "#fff", size: 14, bold: true }, title: apTip(`<b>Stage ${s.position}: ${esc(s.name)}</b><br>${esc(s.description || "")}`) });
+    if (k) visEdges.push(edge("stage|" + g.stages[k - 1].name, "stage|" + s.name, { arrows: "to", width: 3, color: { color: "#1d2330" } },
+      { text: `Stage ${k} → stage ${k + 1}: the later stage uses the output of the earlier one` }));
+  });
+  shown.forEach(a => {
+    const id = "ap|" + a.name, sym = REPRO_BADGE[a.status]?.[0] || "";
+    node({ id, label: `${sym ? sym + " " : ""}${wrapText(a.name, 26)}\n${a.papers} papers · ${a.methods} method papers`, shape: "box", margin: 7,
+      color: AP_COL(a.status), borderWidth: a.status === "reproduced" ? 3 : 1.5, font: { size: 12 },
+      title: apTip(`<b>${esc(a.name)}</b><br>${esc(a.description)}<br>Stages: ${(a.stages || []).map(esc).join(", ") || "none yet"}<br>Reproduction: <b>${esc(a.status || "not checked")}</b>${a.reason ? ` (${esc(a.reason)})` : ""}<br>Click: papers and validations · double-click: ${apOpen.has(a.name) ? "fold" : "unfold"} its checks`) });
+    (a.stages || []).forEach(st => visEdges.push(edge(id, "stage|" + st, { arrows: "to", dashes: [6, 4], color: { color: "#64748b" } },
+      { text: `${a.name} serves stage “${st}”` })));
+    (a.pool || []).forEach(m => {
+      const n = graphData.nodes.find(x => x.id === m.id);
+      if (!n) return;
+      const info = methodAtomInfo(n);
+      node({ id: n.id, ...baseNodeStyle(n, 3), label: nodeLabel(n) + (info ? `\n⚛ ${info.atoms} atoms · </> ${info.code}/${info.atoms}` : ""),
+        title: `${LABELS[n.type] || n.type}: ${n.label}${info ? `\n${info.atoms} atomic steps, ${info.code} with code: double-click to open them` : ""}` });
+      visEdges.push(edge(id, n.id, { arrows: "to", color: { color: "#5fb37f" } },
+        { text: `${a.name} uses ${n.label} (mentioned in ${m.papers} of its sections)`, node: n.id }));
+    });
+    if (apOpen.has(a.name) && apChecks[a.name]) {
+      const c = apChecks[a.name];
+      c.nodes.forEach(node);
+      c.edges.forEach(e => visEdges.push(edge(e.from, e.to, { arrows: "to", label: e.label, color: { color: "#94a3b8" }, font: { size: 10 } },
+        { text: e.label || "check" })));
+    }
+  });
+  g.edges.filter(e => names.has(e.from) && names.has(e.to)).forEach(e => visEdges.push(edge("ap|" + e.from, "ap|" + e.to,
+    { arrows: e.both ? "to, from" : "to", width: 1 + Math.min(6, e.weight / 3), dashes: e.both, color: { color: e.both ? "#b6bfcc" : "#2563eb" } },
+    { text: `${e.to} builds on ${e.from}${e.both ? " (and the other way round about as much)" : ""}: ` +
+      Object.entries(e.why).map(([r, n]) => `${r} ${n}`).join(", ") })));
+  return { visNodes: nodes, visEdges, edges };
+}
+
+function showLayerEdge(e) {
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:#1d2330;color:#fff">Approach layer</span><p>${esc(e.text)}</p>`;
+}
+
+async function toggleApproachChecks(name) {
+  if (apOpen.has(name)) { apOpen.delete(name); return draw(); }
   try {
-    v = await (await fetch(`/api/checks/approach?name=${encodeURIComponent(name)}`)).json();
-    rates = (await (await fetch("/api/checks")).json()).rates;
-  } catch (e) { document.getElementById("apStats").textContent = "Not loaded: " + errText(e); return; }
-  const a = (apgData?.approaches || []).find(x => x.name === name) || {};
-  const ev = [];                                   // evidence of clickable nodes, by node id
-  const nodes = [], edges = [];
-  const add = (id, x, y, label, color, title, evidence, extra = {}) => {
-    nodes.push({ id, x, y, label, shape: "box", margin: 6, widthConstraint: { maximum: 260 }, color, title: apTip(title), ...extra });
-    if (evidence) ev[id] = evidence;
+    const v = await (await fetch(`/api/checks/approach?name=${encodeURIComponent(name)}`)).json();
+    if (!apRates) apRates = (await (await fetch("/api/checks")).json()).rates;
+    const a = (apgData?.approaches || []).find(x => x.name === name) || {};
+    apChecks[name] = checkNodes(name, a, v, apRates);
+  } catch (e) { showTab("detail").textContent = "Checks not loaded: " + errText(e); return; }
+  apOpen.add(name);
+  draw();
+}
+
+// the checks of one approach as nodes under it: approach -> category -> item -> detail
+function checkNodes(name, a, v, rates) {
+  const P = `chk|${name}|`, ev = {}, nodes = [], edges = [];
+  const add = (id, label, color, title, evidence, extra = {}) => {
+    nodes.push({ id: P + id, label, shape: "box", margin: 6, widthConstraint: { maximum: 260 }, color, font: { size: 11 },
+      title: apTip(title), _html: title, ...extra });
+    if (evidence) ev[P + id] = evidence;
   };
-  const link = (from, to, label = "") => edges.push({ from, to, arrows: "to", label, color: { color: "#94a3b8" } });
+  const link = (from, to, label = "") => edges.push({ from: from === "A" ? "ap|" + name : P + from, to: P + to, label });
   const GREEN = { background: "#dcfce7", border: "#15803d" }, RED = { background: "#fee2e2", border: "#b91c1c" },
     AMBER = { background: "#fef3c7", border: "#b45309" }, GREY = { background: "#f3f4f6", border: "#9aa5b8" },
     BLUE = { background: "#dbeafe", border: "#1d4ed8" };
-  add("A", 0, 0, `${REPRO_BADGE[a.status]?.[0] || ""} ${wrapText(name, 26)}`, AP_COL(a.status),
-    `<b>${esc(name)}</b><br>${esc(a.description || "")}<br>${v.papers.length} papers`, null, { borderWidth: 3, font: { size: 14 } });
-  // 1. reproduction: approach -> result of a paper -> each check
+  // 1. reproduction: category -> result of a paper -> each check
   const rp = v.reproduction;
-  let y = 0;
-  const cats = [];
   const repSt = approachRepro(name, { items: rp.items, not_reproducible: rp.not_reproducible ? [{ approach: name, reason: rp.not_reproducible }] : [] });
-  cats.push(["R", `Reproduction by code\n${repSt ? repSt.status : "not checked"}`, repSt ? AP_COL(repSt.status) : GREY,
-    rp.not_reproducible ? `Not reproducible here: ${esc(rp.not_reproducible)}` : "Results of its papers recomputed by code from the data the paper prints"]);
+  add("R", `Reproduction by code\n${repSt ? repSt.status : "not checked"}`, repSt ? AP_COL(repSt.status) : GREY,
+    rp.not_reproducible ? `Not reproducible here: ${esc(rp.not_reproducible)}` : "Results of its papers recomputed by code from the data the paper prints", null, { borderWidth: 2 });
+  link("A", "R");
   rp.items.forEach((it, i) => {
-    const iy = y; const id = "R" + i;
-    add(id, 560, iy, `${REPRO_BADGE[it.status]?.[0] || ""} ${wrapText(it.paper, 30)}\n(${it.level} level)`, AP_COL(it.status),
+    const id = "R" + i;
+    add(id, `${REPRO_BADGE[it.status]?.[0] || ""} ${wrapText(it.paper, 30)}\n(${it.level} level)`, AP_COL(it.status),
       `<b>${esc(it.paper)}</b><br>${esc(it.what)}<br>Status: <b>${esc(it.status)}</b>`);
     link("R", id, it.status === "reproduced" ? "✓ reproduced" : it.status);
     it.checks.forEach((c, j) => {
-      const [sym, fg] = checkMark(c);
-      const col = c.ok === null ? GREY : c.minor ? AMBER : c.ok ? GREEN : RED;
-      add(`${id}c${j}`, 900, y, `${sym} ${wrapText(c.check, 34)}`, col,
+      const [sym] = checkMark(c);
+      add(`${id}c${j}`, `${sym} ${wrapText(c.check, 34)}`, c.ok === null ? GREY : c.minor ? AMBER : c.ok ? GREEN : RED,
         `<b>${esc(c.check)}</b><br>${esc(c.detail || "")}<br>${checkMark(c)[2]}${(c.evidence || []).length ? "<br>Click: open the PDF at the sentence" : ""}`,
         (c.evidence || [])[0]);
       link(id, `${id}c${j}`);
-      y += 46;
     });
-    y = Math.max(y, iy + 60) + 14;
   });
   // 2. evidence sentences
   const E = v.evidence;
-  cats.push(["E", `Evidence sentences\n${E.quotes} quotes · ${E.weak} weak · ${E.fabricated} fabricated`,
-    E.fabricated ? RED : E.weak ? AMBER : GREEN, "Every quoted sentence of its papers must be in the PDF"]);
-  if (!E.flagged.length) { add("E0", 560, y, `✓ all ${E.quotes} quotes found in the PDFs`, GREEN, "No weak or fabricated quote"); link("E", "E0"); y += 60; }
+  add("E", `Evidence sentences\n${E.quotes} quotes · ${E.weak} weak · ${E.fabricated} fabricated`, E.fabricated ? RED : E.weak ? AMBER : GREEN,
+    "Every quoted sentence of its papers must be in the PDF", null, { borderWidth: 2 });
+  link("A", "E");
   E.flagged.slice(0, 12).forEach((b, i) => {
-    add("E" + (i + 1), 560, y, `${b.grade === "fabricated" ? "✗" : "⚠"} ${b.grade}: “${wrapText((b.quote || "").slice(0, 70), 34)}”`,
+    add("E" + (i + 1), `${b.grade === "fabricated" ? "✗" : "⚠"} ${b.grade}: “${wrapText((b.quote || "").slice(0, 70), 34)}”`,
       b.grade === "fabricated" ? RED : AMBER, `${esc(b.quote)}<br>${esc(b.paper || "")}<br>Click: open the PDF`, b);
-    link("E", "E" + (i + 1)); y += 50;
+    link("E", "E" + (i + 1));
   });
-  // 3. relation rules: approach -> rule -> relations with that rule
-  const ru = v.rules;
-  const byRule = {};
+  // 3. relation rules: category -> rule -> relations with that rule
+  const ru = v.rules, byRule = {};
   ru.rows.forEach(r => r.issues.forEach(i => (byRule[i.rule] ||= []).push([r, i])));
-  cats.push(["K", `Relation rules K1–K10\n${ru.relations} relations · ${ru.violations} violations · ${ru.warnings} warnings`,
-    ru.violations ? RED : ru.warnings ? AMBER : GREEN, "SHACL rules over every relation of its papers (Checks tab)"]);
-  if (!Object.keys(byRule).length) { add("K0", 560, y, `✓ no violation or warning`, GREEN, ""); link("K", "K0"); y += 60; }
+  add("K", `Relation rules K1–K10\n${ru.relations} relations · ${ru.violations} violations · ${ru.warnings} warnings`,
+    ru.violations ? RED : ru.warnings ? AMBER : GREEN, "SHACL rules over every relation of its papers (✔ Checks tab)", null, { borderWidth: 2 });
+  link("A", "K");
   Object.entries(byRule).forEach(([rule, list], k) => {
-    const sev = list.some(([, i]) => i.severity === "Violation");
-    const rid = "K" + (k + 1);
-    add(rid, 560, y, `${sev ? "✗" : "⚠"} ${rule}: ${list.length}`, sev ? RED : AMBER, list.map(([, i]) => esc(i.message)).slice(0, 1).join(""));
+    const sev = list.some(([, i]) => i.severity === "Violation"), rid = "K" + (k + 1);
+    add(rid, `${sev ? "✗" : "⚠"} ${rule}: ${list.length}`, sev ? RED : AMBER, list.map(([, i]) => esc(i.message)).slice(0, 1).join(""));
     link("K", rid);
     list.slice(0, 4).forEach(([r, i], j) => {
-      add(`${rid}r${j}`, 900, y, `${wrapText(`${r.source_label} —${r.relation}→ ${r.target_label}`, 36)}`, sev ? RED : AMBER,
+      add(`${rid}r${j}`, wrapText(`${r.source_label} —${r.relation}→ ${r.target_label}`, 36), sev ? RED : AMBER,
         `${esc(r.source_label)} —${esc(r.relation)}→ ${esc(r.target_label)}<br><b>${esc(i.value || "")}</b><br>“${esc(r.quote)}”<br>${esc(r.paper)}<br>Click: open the PDF`,
         { file_hash: r.file_hash, paper: r.paper, quote: r.quote, loc: r.loc, page: r.page });
-      link(rid, `${rid}r${j}`); y += 46;
+      link(rid, `${rid}r${j}`);
     });
-    if (list.length > 4) { add(`${rid}more`, 900, y, `… ${list.length - 4} more (Approaches tab → Validations)`, GREY, ""); link(rid, `${rid}more`); y += 46; }
-    y += 10;
+    if (list.length > 4) { add(`${rid}more`, `… ${list.length - 4} more (click the approach: validations)`, GREY, ""); link(rid, `${rid}more`); }
   });
   (ru.clashes || []).forEach((c, i) => {
-    add("T" + i, 560, y, `⚠ K7 ${wrapText(c.name, 30)}: ${Object.keys(c.types).join(" / ")}`, AMBER, "The same name is used for two disjoint entity types");
-    link("K", "T" + i); y += 50;
+    add("T" + i, `⚠ K7 ${wrapText(c.name, 30)}: ${Object.keys(c.types).join(" / ")}`, AMBER, "The same name is used for two disjoint entity types");
+    link("K", "T" + i);
   });
   // 4. rate data of its papers
   const pids = new Set(v.papers.map(p => p.id));
   const rr = (rates?.records || []).filter(r => pids.has(r.paper_id) && ["k", "A", "arrhenius"].includes(r.quantity));
   if (rr.length) {
-    cats.push(["D", `Rate data from its papers\n${rr.length} k values`, BLUE, "Rate constants written in its papers (rates.py)"]);
+    add("D", `Rate data from its papers\n${rr.length} k values`, BLUE, "Rate constants written in its papers (rates.py)", null, { borderWidth: 2 });
+    link("A", "D");
     rr.slice(0, 8).forEach((r, i) => {
-      add("D" + i, 560, y, `${rateSi(r)}\n${(r.species || []).join(", ") || "?"}${r.with_oh ? " + OH" : ""}${r.T ? ` · ${r.T} K` : ""}`,
+      add("D" + i, `${rateSi(r)}\n${(r.species || []).join(", ") || "?"}${r.with_oh ? " + OH" : ""}${r.T ? ` · ${r.T} K` : ""}`,
         r.flags.some(f => /implausible|unreadable/.test(f)) ? AMBER : BLUE, `“${esc(r.quote)}”<br>${esc(r.paper)}<br>${esc(r.flags.join("; "))}<br>Click: open the PDF`, r);
-      link("D", "D" + i); y += 50;
+      link("D", "D" + i);
     });
   }
-  // category column, spread over the height of the items
-  cats.forEach(([id, label, color, title], k) => {
-    add(id, 260, k * Math.max(90, y / Math.max(1, cats.length)), label, color, title, null, { borderWidth: 2, font: { size: 13 } });
-    link("A", id);
-  });
-  nodes.find(n => n.id === "A").y = (cats.length - 1) * Math.max(90, y / Math.max(1, cats.length)) / 2;
-  const nRep = rp.items.filter(i => i.status === "reproduced").length;
-  document.getElementById("apStats").textContent = `${v.papers.length} papers · ${rp.items.length} reproduced results (${nRep} fully) · ${E.quotes} quotes · ${ru.relations} relations`;
-  document.getElementById("apLegend").innerHTML = `<span style="color:#15803d">✓ passed / reproduced</span> · <span style="color:#b45309">≈ / ⚠ within uncertainty or warning</span>
-    · <span style="color:#b91c1c">✗ failed</span> · <span>– not checkable</span> · arrows: approach → check → item → detail · click an item with 📄 evidence to open the PDF`;
-  apDraw(nodes, edges, id => {
-    const e = ev[id];
-    if (e && e.file_hash) openEvidence(e);
-    const n = nodes.find(x => x.id === id);
-    document.getElementById("apInfo").innerHTML = n?.title ? n.title.innerHTML : "";
-  });
+  return { nodes, edges, ev };
+}
+
+function showCheckItem(id) {
+  const name = id.split("|")[1], c = apChecks[name];
+  const n = c && c.nodes.find(x => x.id === id);
+  if (!n) return;
+  const el = showTab("detail");
+  el.innerHTML = `<span class="tag" style="background:#5a6f8f;color:#fff">Check · ${esc(name)}</span><div style="margin-top:6px">${n._html || ""}</div>`;
+  const e = c.ev[id];
+  if (e && e.file_hash) openEvidence(e);
+}
+
+function showStage(name) {
+  const g = apgData || { stages: [], approaches: [] }, s = g.stages.find(x => x.name === name) || { name };
+  const el = showTab("detail");
+  const its = g.approaches.filter(a => (a.stages || []).includes(name));
+  el.innerHTML = `<span class="tag" style="background:#1d2330;color:#fff">Stage ${s.position || ""}</span><h3>${esc(name)}</h3>
+    <p>${esc(s.description || "")}${modelTag(s.model || "unknown", "This stage")}</p>
+    ${kv(`Approaches (${its.length})`, its.map(a => `<div><a href="#" data-ap="${esc(a.name)}">${esc(a.name)}</a>${a.status ? reproBadge(a.status) : ""}
+      ${(a.stages || []).length > 1 ? `<span style="color:var(--muted);font-size:11px"> · also: ${a.stages.filter(x => x !== name).map(esc).join(", ")}</span>` : ""}</div>`).join("") || "none")}`;
+  el.querySelectorAll("a[data-ap]").forEach(x => x.onclick = ev => { ev.preventDefault(); showApproach(x.dataset.ap); selectNode("ap|" + x.dataset.ap); });
+}
+
+async function showApproach(name) {
+  if (!apTable) await loadApproachLayer();
+  const a = (apTable.approaches || []).find(x => x.name === name), g = (apgData?.approaches || []).find(x => x.name === name) || {};
+  const el = showTab("detail");
+  if (!a) { el.textContent = name; return; }
+  const ROLE_HEADS = { problem: "Problem", theory: "Theory", method: "Method", benchmark: "Data / benchmark", review: "Review" };
+  const papers = (apTable.roles || []).map(r => a.papers[r].length ? `<div style="margin-top:3px"><b>${ROLE_HEADS[r] || r}</b> (${a.papers[r].length}): ` +
+    a.papers[r].map(p => `<a href="#" data-id="${esc(p.id)}">${esc(p.title)}</a>`).join("; ") + "</div>" : "").join("") || "<span class='empty'>no papers yet</span>";
+  const pool = (xs, kind) => xs.length ? `<div style="margin-top:4px"><b>${kind}</b>: ` + xs.slice(0, 25).map(x => {
+    const n = graphData.nodes.find(y => y.id === x.id), info = methodAtomInfo(n);
+    return `<a href="#" data-id="${esc(x.id)}" title="mentioned in ${x.papers} section(s) of this approach">${esc(x.label)}</a>${info ? ` <span style="font-size:11px;color:${info.code === info.atoms ? "#15803d" : "#b45309"}">⚛ ${info.code}/${info.atoms}</span>` : ""}`;
+  }).join(", ") + (xs.length > 25 ? ` <span style="color:var(--muted)">+${xs.length - 25} more</span>` : "") + "</div>" : "";
+  el.innerHTML = `<span class="tag" style="background:#2563eb;color:#fff">Approach</span>${g.status ? reproBadge(g.status, g.reason || "") : ""}
+    <h3>${esc(name)}</h3><p style="font-size:13px">${esc(a.description)}${modelTag(a.model, "This approach and its description")}</p>
+    ${kv("Stages it serves", (a.stages || []).map(st => `<a href="#" data-stage="${esc(st)}">${esc(st)}</a>`).join(" · ") || "<span class='empty'>none yet</span>")}
+    ${kv("Papers by role", papers)}
+    ${kv("Algorithm pool", `<div style="font-size:12px">${pool(a.methods, "Methods")}${pool(a.datasets, "Datasets")}${pool(a.metrics, "Metrics")}</div>
+      <div style="font-size:11px;color:var(--muted)">⚛ n/m: atomic steps of the method with code / all; double-click the method in the graph to open them.</div>`)}
+    ${kv("Validations", `<div class="apValid" style="font-size:12px;color:var(--muted)">Loading…</div>
+      <div style="font-size:11px;color:var(--muted)">Double-click the approach in the graph to unfold its checks there.</div>`)}`;
+  bindNodeLinks(el);
+  el.querySelectorAll("a[data-stage]").forEach(x => x.onclick = ev => { ev.preventDefault(); showStage(x.dataset.stage); selectNode("stage|" + x.dataset.stage); });
+  renderValidations(name, el.querySelector(".apValid"));
 }
 
 // ---------- Rate data (rates.py): rate constants and energies from the papers' text ----------
@@ -3163,6 +3245,7 @@ async function refresh() {
     const g = r.ok ? await r.json() : { nodes: [], edges: [] };
     if (seq !== graphSeq) return;
     graphData = g;
+    apgData = null;          // the approach layer is loaded again when it is shown
     setOffline(false);
   } catch { setOffline(true); return; }
   buildFilters(); draw();
@@ -3177,19 +3260,33 @@ function syncLevelControls() {
   document.getElementById("linkOpts").style.display = superLevel() ? "" : "none";
 }
 document.getElementById("levelSel").onchange = () => { syncLevelControls(); draw(); };
+// bottom right: layer buttons (they set the hidden level select) and the vertical menu
+function setLevel(level) {
+  if (view3dOn()) toggle3d();
+  document.getElementById("levelSel").value = level;
+  syncLevelControls(); draw();
+}
+const APPROACH_LEGEND = `<div><b>▬</b> stage (black, left → right = pipeline order)</div>
+  <div><b>▭</b> approach, coloured by reproduction: ✓ reproduced · ⚠ inconsistent · ◐ partial · ƒ formula only · – not reproducible · white = not checked</div>
+  <div><b>⇢</b> dashed: the stages an approach serves (one or more) · <span style="color:#2563eb">blue</span>: builds on · <span style="color:#3a9a5f">green</span>: method it uses</div>
+  <div><b>⚛</b> atomic steps of a method · <b>&lt;/&gt; k/n</b>: k of them have code · double-click a method: its atomic steps and code</div>
+  <div>Click an approach: papers and validations · double-click it: unfold its checks</div>`;
+function syncLayerButtons() {
+  const lv = document.getElementById("levelSel").value;
+  const lg = document.getElementById("legend");
+  if (lg._orig === undefined) lg._orig = lg.innerHTML;
+  lg.innerHTML = lv === "approaches" ? APPROACH_LEGEND : lg._orig;
+  document.querySelectorAll("#layerBox button[data-level]").forEach(b => b.classList.toggle("on", !view3dOn() && b.dataset.level === lv));
+}
+document.querySelectorAll("#layerBox button[data-level]").forEach(b => b.onclick = () => setLevel(b.dataset.level));
+document.getElementById("menuBtn").onclick = () => { const m = document.getElementById("menuList"); m.hidden = !m.hidden; };
+document.getElementById("mergesBtn").onclick = async () => {
+  try { showMerges(await (await fetch("/api/merges")).json()); } catch (e) { showTab("detail").textContent = errText(e); }
+};
 document.querySelectorAll("#linkOpts input").forEach(cb => cb.onchange = draw);
 syncLevelControls();
 document.getElementById("methodBtn").onclick = showMethodology;
 document.getElementById("rdfBtn").onclick = () => { location.href = "/api/export/rdf"; };
-document.getElementById("canonBtn").onclick = async () => {
-  const btn = document.getElementById("canonBtn");
-  btn.disabled = true; btn.textContent = "Merging... (1-2 LLM requests)";
-  try {
-    const r = await (await fetch("/api/canonicalize", { method: "POST" })).json();
-    await refresh();
-    showMerges(r.merges);
-  } finally { btn.disabled = false; btn.textContent = "🔗 Merge synonyms"; }
-};
 loadProjects();
 refreshFolder();
 refresh();

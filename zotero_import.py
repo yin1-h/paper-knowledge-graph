@@ -31,13 +31,22 @@ def _key(name):
     return re.sub(r"[\W_]+", "", (name or "").lower())
 
 
+def _copy_db(src: Path, tmp: str):
+    """Copy zotero.sqlite with its write-ahead log: Zotero keeps recent changes (e.g. items saved minutes ago with the
+    Connector) in zotero.sqlite-wal until it checkpoints, so the main file alone can be weeks old."""
+    shutil.copy2(src, tmp)
+    wal = Path(str(src) + "-wal")
+    if wal.exists():
+        shutil.copy2(wal, tmp + "-wal")
+
+
 def collection_pdfs(project_name: str) -> list:
     """Paths of the PDFs in the Zotero collection named like the project (and its sub-collections)."""
     src = zotero_dir() / "zotero.sqlite"
     fd, tmp = tempfile.mkstemp(suffix=".sqlite")
     os.close(fd)
     try:
-        shutil.copy2(src, tmp)
+        _copy_db(src, tmp)
         conn = sqlite3.connect(tmp)
         try:
             cols = conn.execute("SELECT collectionID, collectionName, parentCollectionID FROM collections").fetchall()
@@ -59,10 +68,11 @@ def collection_pdfs(project_name: str) -> list:
         finally:
             conn.close()
     finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        for f in (tmp, tmp + "-wal", tmp + "-shm"):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
     paths = []
     for key, path in rows:
         p = zotero_dir() / "storage" / key / path[len("storage:"):] if path.startswith("storage:") else Path(path)
@@ -83,7 +93,7 @@ def wanted_pdfs(wanted: list) -> list:
     fd, tmp = tempfile.mkstemp(suffix=".sqlite")
     os.close(fd)
     try:
-        shutil.copy2(src, tmp)
+        _copy_db(src, tmp)
         conn = sqlite3.connect(tmp)
         try:
             rows = conn.execute(
@@ -97,10 +107,11 @@ def wanted_pdfs(wanted: list) -> list:
         finally:
             conn.close()
     finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        for f in (tmp, tmp + "-wal", tmp + "-shm"):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
     out = []
     for key, path, title, doi in rows:
         if (doi or "").strip().lower() in dois or _key(title) in titles:

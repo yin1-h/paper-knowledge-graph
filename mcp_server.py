@@ -314,7 +314,7 @@ def list_approaches(project: str = "") -> dict:
              "cites": [c["title"] for c in e["cites"]], "model": e["model"]})
     stages = [{k: s[k] for k in ("position", "name", "description", "model")} for s in m.get("stages", [])]
     return {"project": name, "stages": stages, "approaches": [
-        {"name": a["name"], "description": a["description"], "stage": a.get("stage"), "model": a["model"],
+        {"name": a["name"], "description": a["description"], "stage": a.get("stage"), "stages": a.get("stages", []), "model": a["model"],
          "evidence": sorted(by.get(a["name"], []), key=lambda x: x["kind"] != "defines")[:8],
          "papers": {role: [p["title"] for p in ps] for role, ps in a["papers"].items() if ps},
          **{k: [x["label"] for x in a.get(k, [])][:15] for k in ("methods", "datasets", "metrics")}}
