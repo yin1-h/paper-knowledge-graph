@@ -1,0 +1,95 @@
+{
+ "summary": "Two atoms, one of each molecule, are pushed together until a bond forms. The highest point on the way is refined to a transition state. This is done for every possible pair of atoms.",
+ "steps": [
+  {
+   "text": "Calculate all energies with the fast quantum method GFN2-xTB, and relax each molecule alone.",
+   "atoms": [
+    "s1a1",
+    "s1a2"
+   ]
+  },
+  {
+   "text": "Use an electronic temperature of 6000 K in these calculations. This comes from a second paper; with OH the calculation often fails otherwise.",
+   "atoms": [
+    "g:s3a2"
+   ]
+  },
+  {
+   "text": "Look only at reactions between the two molecules, and only at one step: the products do not react again.",
+   "atoms": [
+    "s1a3",
+    "s1a4"
+   ]
+  },
+  {
+   "text": "List all pairs of one atom of each molecule. Every single pair, and every set of 2 pairs, is one trial.",
+   "atoms": [
+    "s2a1",
+    "s2a2",
+    "s2a3"
+   ]
+  },
+  {
+   "text": "For each trial, find the side of the atom with the most free space, and turn both molecules so that these sides face each other. One direction and one rotation are used.",
+   "atoms": [
+    "s3a1",
+    "s3a2",
+    "s3a3"
+   ]
+  },
+  {
+   "text": "Push the chosen atoms toward each other in small steps. The other atoms relax after each step.",
+   "atoms": [
+    "s4a1",
+    "s4a2",
+    "s4a3",
+    "s4a5",
+    "s4a6",
+    "s4a7"
+   ]
+  },
+  {
+   "text": "Stop when the bond has formed, when the atoms are too close, or after too many steps.",
+   "atoms": [
+    "s4a8",
+    "s4a10"
+   ]
+  },
+  {
+   "text": "If the path has more than 5 points, smooth its energies and take the highest point as the guess for the transition state.",
+   "atoms": [
+    "s5a1",
+    "s5a2",
+    "s5a3"
+   ]
+  },
+  {
+   "text": "Refine the guess to a real transition state. It must have exactly one vibration with an imaginary frequency.",
+   "atoms": [
+    "s6a1",
+    "s6a2"
+   ]
+  },
+  {
+   "text": "Follow the path down on both sides. One side must be the two starting molecules, and the other side must be something new.",
+   "atoms": [
+    "s6a3",
+    "s6a4"
+   ]
+  },
+  {
+   "text": "Separate the product molecules, relax each alone with the lowest spin, and calculate the barrier.",
+   "atoms": [
+    "s7a1",
+    "s7a2",
+    "s7a3"
+   ]
+  },
+  {
+   "text": "Put all transition states that join the same molecules together as one reaction.",
+   "atoms": [
+    "s7a4"
+   ]
+  }
+ ]
+}

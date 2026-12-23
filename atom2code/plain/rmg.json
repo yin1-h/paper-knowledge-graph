@@ -1,0 +1,12 @@
+{"summary": "RMG knows reaction rules from chemistry. It applies them to all molecules, estimates how fast each reaction is, and adds only products that form fast enough.",
+ "steps": [
+ {"text": "Take the settings of the papers: the temperature and pressure of the lower atmosphere, 2 % of the reactant in argon, the default reaction rules, and when to stop.", "atoms": ["air:s1a1", "s1a6", "s1a7", "s1a5", "s1a4", "amine:s1a1", "s1a1"]},
+ {"text": "Write each molecule as a graph, with atoms as points and bonds as lines. Forms that differ only in where the electrons are drawn count as one molecule.", "atoms": ["s1a2", "s1a3"]},
+ {"text": "Put the starting molecules into the core, the list of important molecules.", "atoms": ["s9a1"]},
+ {"text": "Find every place in the molecules where a reaction rule fits, and change the bonds as the rule says.", "atoms": ["s2a1", "s2a2", "s9a2"]},
+ {"text": "Drop products with too many unpaired electrons, and recognise products that are already known.", "atoms": ["s2a3", "s2a4"]},
+ {"text": "Estimate the energy of each molecule by adding up known values of its small parts, with corrections for radicals, symmetry and rings.", "atoms": ["s3a1", "s3a2", "s3a3", "s3a4", "s3a5", "s3a6", "s3a7", "s3a8"]},
+ {"text": "Estimate how fast each reaction is. Use a measured or computed rate if the database has one, otherwise the average of the most similar reactions.", "atoms": ["s5a1", "s5a2", "s5a3", "s5a4", "s5a5"]},
+ {"text": "Correct the barrier with the reaction energy, and compute the forward and the backward rate.", "atoms": ["s5a6", "s5a7", "s5a8", "s5a9", "s5a10"]},
+ {"text": "Simulate the mixture over time until a new molecule forms fast enough compared with the whole mixture. Move this molecule into the core and repeat until the end is reached.", "atoms": ["s9a3", "s9a4", "s9a5"]},
+ {"text": "Write the finished reaction network to a file.", "atoms": ["s9a6"]}]}

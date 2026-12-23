@@ -21,6 +21,7 @@ can be closed by adding the cited work (missing works are listed).
 import json
 import re
 
+import content_labels
 import kb
 import steptrace
 
@@ -320,6 +321,9 @@ def atomize_paper(pid, on_status=lambda text: None) -> int:
     init_table()
     paper = kb.get_paper(pid)
     methods = key_methods(paper) if paper else []
+    if methods and content_labels.needed(pid) and not content_labels.label_paper(pid, on_status):
+        print(f"Atomic steps wait for paragraph labels (python content_labels.py list): {paper['title'][:60]}")
+        return 0
     if methods:
         _atomize(pid, paper, methods, on_status)
     with kb._lock, kb._connect() as conn:
@@ -332,7 +336,8 @@ def waiting() -> list:
     init_table()
     with kb._connect() as conn:
         done = {r[0] for r in conn.execute("SELECT paper_id FROM atoms_done WHERE version=?", (VERSION,))}
-    return [p["id"] for p in kb.list_papers() if p["id"] not in done]
+    return [p["id"] for p in kb.list_papers() if p["id"] not in done and
+            (content_labels.model() or not content_labels.needed(p["id"]))]   # else: first its labels (Claude Code)
 
 
 def atomize_all(on_status=lambda text: None, stop=lambda: False) -> dict:
@@ -346,6 +351,44 @@ def atomize_all(on_status=lambda text: None, stop=lambda: False) -> dict:
     return n
 
 
+def renumber(pid, struct) -> int:
+    """After a paper was split again: the evidence sentences of all atoms that come from it point at the paragraph and
+    sentence numbers of the new split, found by their text. The atoms do not change. Returns how many were not found
+    (they keep their old numbers and get "moved": False)."""
+    import segments
+    init_table()
+    sents = [(p["n"], i, t, segments._norm(t)) for p in struct["paragraphs"]
+             for i, t in enumerate(segments._para_sentences(p), 1)]
+    tabs = tables(pid)
+    lost = 0
+    with kb._lock, kb._connect() as conn:
+        for row in conn.execute("SELECT paper_id, method, json FROM method_atoms WHERE instr(json, ?) > 0",
+                                (json.dumps(pid),)).fetchall():   # as JSON writes it (Greek letters are escaped)
+            d = json.loads(row[2])
+            for e in d["evidence"]:
+                if e.get("paper_id") != pid:
+                    continue
+                if e.get("table"):
+                    t = tabs.get(e["section"].removeprefix("Table "))
+                    if t:
+                        e["para"] = t["para"]
+                    continue
+                if not e.get("sent"):
+                    continue
+                key = segments._norm(e["text"])
+                hit = next(((n, i) for n, i, _, t in sents if t == key), None) or \
+                    next(((n, i) for n, i, t, _ in sents if segments._same_sentence(e["text"], t)), None)
+                if hit:
+                    e["para"], e["sent"] = hit
+                    e.pop("moved", None)
+                else:
+                    e["moved"] = False
+                    lost += 1
+            conn.execute("UPDATE method_atoms SET json=? WHERE paper_id=? AND method=?",
+                         (json.dumps(d), row[0], row[1]))
+    return lost
+
+
 def forget(pid):
     """A paper removed or read again: its atoms go (they are made again after its extraction)."""
     init_table()
@@ -357,8 +400,11 @@ def forget(pid):
 def get(pid, method):
     init_table()
     with kb._connect() as conn:
+        # a layer that covers the whole paper answers for the methods it replaced ("covers", import_atoms.py)
+        whole = next((r for r in conn.execute("SELECT json FROM method_atoms WHERE paper_id=? AND instr(json, '\"covers\"') > 0",
+                                              (pid,)) if method.lower() in (m.lower() for m in json.loads(r[0]).get("covers") or [])), None)
         row = conn.execute("SELECT json FROM method_atoms WHERE paper_id=? AND lower(method)=lower(?)",
-                           (pid, method)).fetchone() or \
+                           (pid, method)).fetchone() or whole or \
             conn.execute("SELECT json FROM method_atoms WHERE paper_id=? AND instr(lower(method), lower(?)) > 0",
                          (pid, method)).fetchone()   # part of the name (MCP clients)
     if not row:

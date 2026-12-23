@@ -15,6 +15,7 @@ the details usually are. No LLM request; only the stored structure and citations
 """
 import re
 
+import content_labels
 import kb
 import segments
 
@@ -33,7 +34,7 @@ def _words(text):
 
 def describing_sentences(pid, query, k=PER_HOP, min_score=MIN_SCORE) -> list:
     """The k body sentences of a paper that share most words with the query (a step and its method):
-    [{"para", "sent", "text", "section", "page", "score"}] best first."""
+    [{"para", "sent", "text", "section", "page", "score"}] best first (method paragraphs earlier when labelled)."""
     st = kb.get_structure(pid) or {}
     q = _words(query)
     if not q or not st.get("paragraphs"):
@@ -52,7 +53,8 @@ def describing_sentences(pid, query, k=PER_HOP, min_score=MIN_SCORE) -> list:
                 out.append({"para": p["n"], "sent": i, "text": text, "section": sec.get("title", ""),
                             "page": (min(x["page"] for x in p["parts"]) + 1) if p.get("parts") else None,
                             "score": round(score, 2)})
-    return sorted(out, key=lambda s: -s["score"])[:k]
+    # labelled papers (content_labels.py): sentences in paragraphs on steps and settings come earlier
+    return content_labels.prefer_method(pid, st, sorted(out, key=lambda s: -s["score"]))[:k]
 
 
 def cited_by(pid, sentence) -> list:

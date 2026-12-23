@@ -418,10 +418,11 @@ Tick files or folders to process only those, or to move them into a new project.
     <input id="nodeQuery" type="search" placeholder="Search nodes (name, any type)..." autocomplete="off">
     <div id="nodeHits" hidden></div>
   </div>
-  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: works that add a new approach first, then the download list, works whose details atomic steps miss, much-cited references; each with its stage, approach and reason">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button><button id="tabChecks" title="Deterministic checks, no LLM: is every quoted sentence in its PDF, does every relation agree with its quote, which paper results the code reproduces">✔ Checks</button></div>
+  <div class="tabs"><button id="tabDetail" class="on">Details</button><button id="tabFind">🔎 Find passages</button><button id="tabPapers" title="Papers to download next: works that add a new approach first, then the download list, works whose details atomic steps miss, much-cited references; each with its stage, approach and reason">📥 To download</button><button id="tabApproaches" title="The ways of solving the project's research problem, what each paper offers them, and the algorithm pool">🧭 Approaches</button><button id="tabChecks" title="Deterministic checks, no LLM: is every quoted sentence in its PDF, does every relation agree with its quote, which paper results the code reproduces">✔ Checks</button><button id="tabReport" title="Build the report website of a benchmark run: the approaches, the generated code with its paper text on hover, and the results">📄 Report</button></div>
   <div class="scroll" id="detail"><p class="empty">Click a node in the graph or a paper in the folder tree.</p></div>
   <div class="scroll" id="approachPane" hidden></div>
   <div class="scroll" id="checksPane" hidden></div>
+  <div class="scroll" id="reportPane" hidden></div>
   <div id="findPane" hidden>
     <div id="findBox">
       <input id="findInput" type="text" placeholder="Ask a question in English">
@@ -1911,6 +1912,9 @@ function showTab(name) {
   document.getElementById("tabPapers").classList.toggle("on", name === "papers");
   document.getElementById("tabApproaches").classList.toggle("on", name === "approaches");
   document.getElementById("tabChecks").classList.toggle("on", name === "checks");
+  document.getElementById("tabReport").classList.toggle("on", name === "report");
+  document.getElementById("reportPane").hidden = name !== "report";
+  if (name === "report") renderReport();
   document.getElementById("detail").hidden = name !== "detail";
   document.getElementById("approachPane").hidden = name !== "approaches";
   document.getElementById("checksPane").hidden = name !== "checks";
@@ -1927,6 +1931,42 @@ document.getElementById("tabFind").onclick = () => showTab("find");
 document.getElementById("tabPapers").onclick = () => showTab("papers");
 document.getElementById("tabApproaches").onclick = () => showTab("approaches");
 document.getElementById("tabChecks").onclick = () => showTab("checks");
+document.getElementById("tabReport").onclick = () => showTab("report");
+
+// ---------- Report website of a benchmark run (report/build_report.py) ----------
+let reportPoll = null;
+async function renderReport() {
+  const pane = document.getElementById("reportPane");
+  const r = await fetch("/api/report/runs");
+  if (!r.ok) { pane.innerHTML = `<p class="empty">${esc((await r.json()).detail || "No benchmark folder for this project.")}</p>`; return; }
+  const d = await r.json();
+  const running = d.runs.some(x => x.job && x.job.state === "running") || (d.repro && d.repro.state === "running");
+  pane.innerHTML = `<h3>Report website</h3>
+    <p class="empty" style="font-size:12px">Builds the website of one benchmark run from the template (report/template.html):
+      each approach, the generated code in a side panel with the paper text behind every function on hover, the
+      KG atomic layers and the run's results. Runs are the folders <code>runs_local/*_report</code> in ${esc(d.bench)}
+      (summary.json, ledger.jsonl, monitor.csv of a run). The written text of the template was made for run r3; on
+      another run the page says so at the top.</p>
+    ${d.runs.map(x => `<div class="ref"><b>${esc(x.run)}</b>
+      <div class="r">${x.built ? "built " + esc(x.built_at) : "not built yet"}
+      ${x.job && x.job.state === "running" ? " · building…" : ""}${x.job && x.job.state === "error" ? ` · <span style="color:#b00">failed: ${esc(x.job.error)}</span>` : ""}</div>
+      <button class="primary" data-build="${esc(x.run)}" ${x.job && x.job.state === "running" ? "disabled" : ""}>Build website</button>
+      ${x.built ? `<a href="/api/report/file?run=${encodeURIComponent(x.run)}" target="_blank" rel="noopener">Open</a>` : ""}</div>`).join("")
+      || "<p class='empty'>No run results found.</p>"}
+    <h3>Reproductions on the cluster</h3>
+    <p class="empty" style="font-size:12px">Reads the reproduction results on the cluster, judges each against the
+      paper's reported value and writes the result into this project's checks (Checks and Approaches tabs). Runs
+      <code>repro_kg/update_kg.py</code> of the benchmark folder.</p>
+    <button class="primary" id="reproUpdate" ${d.repro && d.repro.state === "running" ? "disabled" : ""}>Update reproduction status</button>
+    ${d.repro ? `<span class="r"> ${d.repro.state === "running" ? "running…" : esc(d.repro.state + " " + (d.repro.at || ""))}</span>
+      ${d.repro.log ? `<pre style="white-space:pre-wrap;font-size:11px">${esc(d.repro.log)}</pre>` : ""}` : ""}`;
+  document.getElementById("reproUpdate").onclick = async () => { await fetch("/api/report/repro-update", { method: "POST" }); renderReport(); };
+  pane.querySelectorAll("[data-build]").forEach(b => b.onclick = async () => {
+    b.disabled = true; await fetch("/api/report/build?run=" + encodeURIComponent(b.dataset.build), { method: "POST" }); renderReport();
+  });
+  clearTimeout(reportPoll);
+  if (running && !pane.hidden) reportPoll = setTimeout(renderReport, 3000);
+}
 
 // ---------- Approaches: approach x role table and algorithm pool (segments.matrix) ----------
 const ROLE_HEAD = { method: "usable methods", benchmark: "usable datasets / benchmarks", theory: "theory",

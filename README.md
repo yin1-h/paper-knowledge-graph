@@ -415,6 +415,23 @@ again in the background on the next start). Two parsers give the same result for
 - **Rules** (PyMuPDF, the fallback when GROBID is not running or `GROBID_URL=off`): described below. A paper read
   by the rules only because GROBID was not running is read again once GROBID runs.
 
+Default way for a paper: **GROBID splits, `layoutsplit.py` repairs, Claude labels, then the atoms are made.**
+
+1. **Repair** (`layoutsplit.py`, no LLM, `INDENT_SPLIT`): GROBID sometimes joins two paragraphs. Where the page shows a
+   new one (indented first line, or extra space above) and a sentence ends before it, the paragraph is split. Correct
+   body paragraphs found (>= 90 % same text), GROBID -> repaired: 67 -> 82 of 104 on the 20 pages the rule was made
+   with, 29 -> 38 of 57 on 10 other pages of the same 10 papers; joined paragraphs 11 -> 1 and 10 -> 2. RED: the
+   limits (5-25 points, 1.35 x line distance) are our own.
+2. **Content labels** (`content_labels.py`, `CONTENT_LABELS`): what each paragraph is about (12 classes, e.g. steps,
+   param, result), judged from its text only. By default Claude does it in a Claude Code session, no API key:
+   `python content_labels.py list`, `show <paper>`, `save <paper> <file>`. With `LABEL_MODEL` the program asks that
+   model itself. New GROBID papers wait for the labels before their atomic steps are made.
+3. **Evidence search** (`steptrace.py`): sentences of "steps" and "param" paragraphs come earlier (rank fusion,
+   k = 60, Cormack et al. 2009); nothing is excluded, papers without labels are searched as before.
+
+When a paper is split again, the evidence of its atoms and its approach labels are moved to the new paragraph numbers
+(found by their text); content labels of the old split are not used any more.
+
 - **DoCO** (Document Components Ontology): front matter, abstract, sections and subsections with their titles,
   paragraphs, sentences, figure and table boxes with their captions, bibliography, appendix. Headings are found by
   font (bold / larger), numbering (`2.3`, `IV.`, `A.1`, also a number set on its own line), known names
@@ -745,6 +762,8 @@ python benchmarks/role_extraction_pilot.py <copy of knowledge_base.db> --papers 
 | `discover.py` | Find papers: search Semantic Scholar / OpenAlex / arXiv / Crossref, rank by meaning, flag important papers, download open-access PDFs, "download manually" list |
 | `structure.py` | paper structure (DoCO), rhetorical roles of sections (DEO), positions of located sentences; GROBID or PyMuPDF rules |
 | `grobid.py` | GROBID client: TEI XML -> the structure format of `structure.py` |
+| `layoutsplit.py` | splits paragraphs GROBID joined, by indent and spacing on the page |
+| `content_labels.py` | what each paragraph is about, labelled by Claude Code (command line) or by `LABEL_MODEL` |
 | `steptrace.py` | traces a method step through the sentence-level citation graph to the cited works that describe it |
 | `zotero_import.py` | copies PDFs from Zotero (the project's collection, or papers on its download list) into the project |
 | `zotero_sync.py` | optional: Zotero Web API - the project's collection and its papers as items (with ZOTERO_API_KEY) |

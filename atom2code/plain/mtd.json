@@ -1,0 +1,10 @@
+{"summary": "The molecules are simulated inside a small sphere and pushed away from every shape they have already had, until bonds break and form.",
+ "steps": [
+ {"text": "Take the settings of the paper: the default values first, then those of its benzene test, which replace some of them.", "atoms": ["s3a2", "s3a4"]},
+ {"text": "Compute the size of the sphere from the mass of the molecules and the wanted density.", "atoms": ["s3a1"]},
+ {"text": "Use a very small time step, and let all bonds move freely.", "atoms": ["s3a3"]},
+ {"text": "Keep all atoms inside the sphere with a wall.", "atoms": ["s1a5"]},
+ {"text": "Measure how much the present shape differs from the saved earlier shapes, and add a penalty when it is similar. The penalty is switched on slowly.", "atoms": ["s1a1", "s1a2", "s1a3", "s1a4", "s1a6"]},
+ {"text": "Simulate the motion step by step, save the present shape at regular times, and forget the oldest shape when the list is full.", "atoms": ["s2a1", "s2a2", "s2a3", "s2a4"]},
+ {"text": "Take every tenth shape of the simulation and relax it a little.", "atoms": ["s4a1", "s4a2"]},
+ {"text": "Keep the shapes in which a reaction happened, relax them fully, and write down each different product once.", "atoms": ["s4a3", "s4a4", "s4a5"]}]}

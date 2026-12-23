@@ -128,6 +128,38 @@ def by_paragraph(pid) -> dict:
     return out
 
 
+def renumber(pid, old, new):
+    """After a paper was split again: the label ranges with the paragraph numbers of the new split. Every new paragraph
+    takes the label whose evidence sentence it holds, else the one of the old paragraph that holds most of its text."""
+    from segments import _norm
+    rows = get(pid)
+    if not rows:
+        return
+    words = lambda t: re.findall(r"\w+", (t or "").lower())
+    grams = lambda t: {tuple(w[i:i + 4]) for w in [words(t)] for i in range(max(1, len(w) - 3))}
+    where = {}
+    for p in old["paragraphs"]:
+        for g in grams(p.get("text")):
+            where.setdefault(g, p["n"])
+    label = by_paragraph(pid)
+    out = []
+    for p in new["paragraphs"]:
+        votes = {}
+        for g in grams(p.get("text")):
+            if g in where:
+                votes[where[g]] = votes.get(where[g], 0) + 1
+        text = _norm(p.get("text"))
+        r = next((x for x in rows if x["evidence"] and _norm(x["evidence"])[:60] in text), None) or \
+            (label.get(max(votes, key=votes.get)) if votes else None)
+        if not r:
+            continue
+        if out and out[-1]["of"] is r and out[-1]["to"] == p["n"] - 1:
+            out[-1]["to"] = p["n"]
+        else:
+            out.append({**r, "from": p["n"], "to": p["n"], "of": r})
+    save(pid, [{k: v for k, v in r.items() if k != "of"} for r in out], new, model(pid))
+
+
 def forget(pid):
     init_table()
     with kb._lock, kb._connect() as conn:

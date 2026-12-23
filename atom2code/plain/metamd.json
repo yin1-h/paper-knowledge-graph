@@ -1,0 +1,12 @@
+{"summary": "Two molecules are placed near each other in a small cavity. The simulation pushes them away from shapes they have already had, and the cavity shrinks until they react.",
+ "steps": [
+ {"text": "Take the main setting of the paper: how strong the push is, how wide it is, and how small the cavity is.", "atoms": ["s2a1"]},
+ {"text": "Repeat everything below 100 times, each time from another random start.", "atoms": ["s2a3"]},
+ {"text": "Give each molecule a random 3D shape and relax it alone.", "atoms": ["s1a1"]},
+ {"text": "Move the second molecule away in a random direction. The distance is half the sum of the two molecule sizes plus 2 angstrom.", "atoms": ["s1a2", "s1a3"]},
+ {"text": "Relax the two molecules together. If they react already here, note this reaction and skip the simulation.", "atoms": ["s1a4", "s1a5"]},
+ {"text": "Simulate the motion in blocks of 5 ps, and push the molecules away from all shapes they have already had.", "atoms": ["s3a1", "s3a2"]},
+ {"text": "After each block, look at which atoms are bonded. Stop when a bond has changed.", "atoms": ["s4a1", "s3a1"]},
+ {"text": "If nothing has reacted, make the cavity a little smaller and continue. Give up after a maximum time.", "atoms": ["s3a3", "s3a4"]},
+ {"text": "Relax the shapes in which a bond changed, and read the products from them.", "atoms": ["s4a2"]},
+ {"text": "Do everything again with the second setting of the paper, which finds reactions that the first one misses.", "atoms": ["s2a2"]}]}

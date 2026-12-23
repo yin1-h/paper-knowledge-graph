@@ -1,0 +1,78 @@
+{
+ "name": "method_chemoton",
+ "method": "Chemoton elementary step search",
+ "helpers": "added_chemoton",
+ "inputs": {
+  "reactants": {
+   "basis": "data",
+   "why": "SMILES of the two reactants"
+  },
+  "unpaired": {
+   "basis": "data",
+   "why": "unpaired electrons of each reactant (OH has one)"
+  },
+  "cores": {
+   "basis": "data",
+   "why": "how many trials at the same time; no influence on the result"
+  },
+  "workdir": {
+   "basis": "data",
+   "why": "folder of the run"
+  }
+ },
+ "run": [
+  "s1a1",
+  "s1a4",
+  "s2a1",
+  "s3a3",
+  "g:s3a2",
+  {
+   "software": "reactions = authors_chemoton(reactants, method, T_electronic, max_steps, max_new_bonds, n_attack_directions, n_rotamers, unpaired, cores, workdir)",
+   "performs": [
+    "s1a2",
+    "s1a3",
+    "s2a2",
+    "s2a3",
+    "s3a1",
+    "s3a2",
+    "s4a1",
+    "s4a2",
+    "s4a3",
+    "s4a5",
+    "s4a6",
+    "s4a7",
+    "s4a8",
+    "s4a10",
+    "s5a1",
+    "s5a2",
+    "s5a3",
+    "s6a1",
+    "s6a2",
+    "s6a3",
+    "s6a4",
+    "s7a1",
+    "s7a2",
+    "s7a3",
+    "s7a4"
+   ],
+   "by": "the authors' own programs Chemoton 2.0.0 and Puffin 1.0.0, with their GFN2-xTB module"
+  }
+ ],
+ "not_run": {
+  "s4a4": "for bonds that shall break; the paper's setting only asks for new bonds between the two molecules, so there is none",
+  "s4a9": "for bonds that shall break; there is none in this setting",
+  "s8": "the other push rule of the paper; the search over all atom pairs uses the first one (NT2)",
+  "g:s1": "of this second paper only the electronic temperature is used",
+  "g:s2": "of this second paper only the electronic temperature is used",
+  "g:s3": "of this second paper only the electronic temperature is used",
+  "g:s4": "of this second paper only the electronic temperature is used",
+  "g:s5": "of this second paper only the electronic temperature is used",
+  "g:s6": "of this second paper only the electronic temperature is used"
+ },
+ "outputs": [
+  "reactions"
+ ],
+ "more": {
+  "g": "Metadynamics with an RMSD bias (GFN2-xTB)"
+ }
+}

@@ -61,6 +61,7 @@ TASK_MODELS = {
     "canon": "CANON_MODEL",     # merging synonyms, background classes
     "cito": "CITO_MODEL",       # citation types (CiTO) and the cited finding each citing sentence is about
     "layer": "LAYER_MODEL",     # literature layer (segments.py): roles, approaches and sections of related papers
+    "label": "LABEL_MODEL",     # what each paragraph is about (content_labels.py); empty = Claude Code labels
     "answer": "ANSWER_MODEL",   # "Cloud LLM" summary of found passages
     "deep": "DEEP_MODEL",       # PaperQA2 deep answer
 }
@@ -294,6 +295,12 @@ def last_model() -> str:
     return getattr(_used, "name", "") or ""
 
 
+def last_usage() -> dict:
+    """Token counts (prompt, completion, total) the provider reported for the last successful complete() of this
+    thread ({} if none or not reported)."""
+    return dict(getattr(_used, "usage", {}) or {})
+
+
 def model_of(d, key: str = "model") -> str:
     """The stored model id of a dict (d[key]), or UNKNOWN for content stored before models were recorded."""
     return (d.get(key) if isinstance(d, dict) else None) or UNKNOWN
@@ -417,6 +424,9 @@ def complete(messages, task, json_schema=None, timeout_s=60, max_tokens=None, re
             if not choice.message.content:
                 raise RuntimeError(f"The LLM returned no content (finish_reason={choice.finish_reason})")
             record_model(name)   # provenance: the candidate that answered, not just the configured one
+            u = getattr(response, "usage", None)
+            _used.usage = {k: getattr(u, k, None) for k in ("prompt_tokens", "completion_tokens", "total_tokens")} \
+                if u else {}
             return choice.message.content
 
 

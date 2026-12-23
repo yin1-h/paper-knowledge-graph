@@ -1,0 +1,5 @@
+{"name": "method_yarp","method":"YARP reaction exploration","helpers":"added_yarp",
+"inputs":{"reactant":{"basis":"data","why":"elements and bond orders of the reactants, from their SMILES"},"masses":{"basis":"data","why":"standard atomic masses"}},
+"run":["s1a1","s2a1","s2a2","s2a3","s2a4","s2a5","s2a6","s3a1","s3a2","s3a3"],
+"not_run":{"s3a4":"the paper did this for one network only (3-hydroperoxypropanal)","s4":"part of the validation, which is the same for all methods","s5":"part of the validation, which is the same for all methods","s6":"part of the validation, which is the same for all methods","s7":"later generations of the network; the benchmark tests the first reaction step","s8":"analysis of a finished network","s9":"analysis of a finished path"},
+"outputs":["products","canonical","unique_products"]}

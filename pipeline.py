@@ -373,8 +373,32 @@ def _needs(api):
     return {"need_refs": not api["references"], "need_title": not api["found"]}
 
 
+SUPPLEMENT_NAME = re.compile(r"suppl|supporting.?info|(^|[ _.-])(SI|ESI)([ _.-]|$)", re.I)
+SUPPLEMENT_TEXT = re.compile(r"supplement(ary|al) (material|information|data)|supporting information", re.I)
+SUPPLEMENT_NOTE = "Supplement of a paper that is already in the knowledge base"
+
+
+def _is_supplement(h, api) -> bool:
+    """A supplement usually carries the title of its paper, so it would get the same paper id and replace the paper's
+    text (Doentgen 2015, 2026-12-22). True when another PDF with this title is in the knowledge base and the file
+    name, or the first words of page 1 (ACS papers print "Supporting Information" further down), says that this one is
+    the supplement."""
+    paper = kb.get_paper(kb.node_id("paper", api.get("title") or ""))
+    if paper is None or paper["file_hash"] == h:
+        return False
+    path = kb.pdf_path(h)
+    return bool(SUPPLEMENT_NAME.search(path.stem) or
+                SUPPLEMENT_TEXT.search(metadata.read_front(path)["front"].lstrip()[:60]))
+
+
 def _run_update(hashes, mode):
     apis = dict(zip(hashes, ThreadPoolExecutor(max_workers=4).map(_prepare, hashes)))
+    for h in [h for h in hashes if _is_supplement(h, apis[h])]:
+        kb.set_file(h, status="ignored", note=SUPPLEMENT_NOTE)
+        started.pop(h, None)
+        hashes = [x for x in hashes if x != h]
+    if not hashes:
+        return
     if mode == "batch":
         if not extractor.batch_supported():
             notice["text"] = "Batch is only available when KG_MODEL is a Gemini model; switched to processing now."
@@ -848,9 +872,14 @@ def backfill_structure():
         kb.update_mention_positions(p["id"], updates)
         citations.add_positions(meta.get("references") or [], struct)
         kb.update_reference_citations(p["id"], meta)
+        seg = segments.get(p["id"])   # set_structure drops the section labels: they are carried over, not asked again
         kb.set_structure(p["id"], struct)
         if old.get("paragraphs"):   # the approach evidence points at paragraph / sentence numbers: find them again
             segments.renumber_evidence(p["id"], struct)
+            segments.carry(p["id"], seg, old, struct)
+            import atoms
+            atoms.renumber(p["id"], struct)
+            paragraphs.renumber(p["id"], old, struct)
 
 
 def atomize_paper(h, pid):

@@ -687,6 +687,42 @@ def renumber_evidence(pid, struct) -> int:
     return moved
 
 
+def carry(pid, seg, old, new) -> dict:
+    """After a paper was split again (kb.set_structure drops its section labels): the labels seg of the old split on the
+    sections of the new one, no LLM. The labels of the whole paper stay. A new section gets the labels of the old
+    sections its text comes from (those with at least a quarter of it, the largest first: the quarter is our own value,
+    no source); what the rules say from its title stays."""
+    if not seg:
+        return {}
+    grams = lambda t: {tuple(w[i:i + 4]) for w in [re.findall(r"\w+", (t or "").lower())] for i in range(max(1, len(w) - 3))}
+    where = {}
+    for p in old["paragraphs"]:
+        if str(p["section"]) in seg.get("units", {}):
+            for g in grams(p.get("text")):
+                where.setdefault(g, str(p["section"]))
+    votes = {}
+    for p in new["paragraphs"]:
+        for g in grams(p.get("text")):
+            if g in where:
+                votes.setdefault(str(p["section"]), Counter())[where[g]] += 1
+    units = by_rule(new)
+    for n, u in units.items():
+        got = votes.get(n) or Counter()
+        total = sum(got.values())
+        olds = [seg["units"][o] for o, c in got.most_common() if c >= total / 4 and seg["units"][o]["how"] != "skip"]
+        if u["how"] == "skip" or not olds:
+            if u["how"] == "llm":
+                u["roles"] = seg["roles"]   # as in _merge: a section without its own labels serves the paper's roles
+            continue
+        u["approaches"] = list(dict.fromkeys(a for o in olds for a in o["approaches"]))
+        if u["how"] == "llm":
+            u["roles"] = list(dict.fromkeys(r for o in olds for r in o["roles"]))
+            u["how"] = olds[0]["how"]
+    out = {**seg, "units": units}
+    _store(pid, out)
+    return out
+
+
 def _para_sentences(para) -> list:
     return [re.sub(r"\s+", " ", para["text"][a:b]).strip() for a, b in para.get("sentences") or []]
 

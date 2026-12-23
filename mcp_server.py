@@ -166,7 +166,7 @@ def method_atoms(paper: str = "", method: str = "", project: str = "") -> dict:
     ev = {e["id"]: e for e in d["evidence"]}
     return {"project": name, "paper": d["paper"], "method": d["method"], "model": d["model"], "data": d["data"],
             "steps": [{"step": s["text"], "atoms": [
-                {**{k: a[k] for k in ("action", "code", "inputs", "outputs", "basis", "missing")},
+                {**{k: a[k] for k in ("id", "action", "code", "inputs", "outputs", "basis", "missing")},
                  "evidence": [{"sentence": ev[x]["text"], "paper": ev[x]["paper"], "page": ev[x]["page"]}
                               for x in a["evidence"]]} for a in s["atoms"]]} for s in d["steps"]],
             "missing_works": d["missing"]}

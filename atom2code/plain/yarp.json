@@ -1,0 +1,9 @@
+{"summary": "YARP writes a molecule as a table of electrons. It then breaks every pair of bonds, joins the loose ends in every other way, and keeps each different product once.",
+ "steps": [
+ {"text": "Write the reactant as a table that says which atoms share electrons and which electrons are unshared.", "atoms": ["s1a1"]},
+ {"text": "List every bond, and leave out the bonds in benzene rings.", "atoms": ["s2a1", "s2a2"]},
+ {"text": "Pick two bonds to break, in every possible combination.", "atoms": ["s2a3"]},
+ {"text": "If the two bonds have no atom in common, join the four loose ends in the two other possible ways.", "atoms": ["s2a4"]},
+ {"text": "If the two bonds share an atom, use the pair only when that atom has a neighbour with a lone pair, which then supplies the missing electrons.", "atoms": ["s2a5"]},
+ {"text": "Apply each change to the table of the reactant. This gives the products.", "atoms": ["s2a6"]},
+ {"text": "Give each atom a number that describes its surroundings, sort the atoms by it, and keep only one copy of products that are the same.", "atoms": ["s3a1", "s3a2", "s3a3"]}]}

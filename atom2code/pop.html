@@ -1,0 +1,6 @@
+<div id="pop" role="dialog" aria-label="Source"></div><script>
+const pop=document.getElementById('pop');let pin=null;function show(el){pop.textContent=el.dataset.t;pop.style.display='block';const r=el.getBoundingClientRect(),h=pop.offsetHeight,w=pop.offsetWidth;pop.style.left=Math.max(12,Math.min(r.left,innerWidth-w-12))+'px';pop.style.top=(r.bottom+h+10<innerHeight?r.bottom+6:Math.max(8,r.top-h-6))+'px'}
+function hide(){pop.style.display='none';pin=null}document.addEventListener('mouseover',x=>{const t=x.target.closest('[data-t]');if(t)show(t);else if(!pin&&!x.target.closest('#pop'))hide()});
+document.addEventListener('focusin',x=>{const t=x.target.closest('[data-t]');if(t)show(t)});document.addEventListener('click',x=>{const t=x.target.closest('[data-t]');if(t){show(t);pin=t}else hide()});document.addEventListener('keydown',x=>{if(x.key==='Escape')hide()});
+function openHash(){hide();const t=document.getElementById(location.hash.slice(1)),d=t&&t.querySelector&&t.classList.contains('ap')&&t.querySelector('details');if(d)d.open=true}addEventListener('hashchange',openHash);openHash();
+</script>

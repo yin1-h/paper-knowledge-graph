@@ -27,6 +27,20 @@ status = {"text": "", "running": False}
 _lock = threading.Lock()
 
 
+def _repro():
+    """reproductions.json (paper results recomputed locally, examples/verify_reactions.py) merged with
+    reproductions_cluster.json (full reruns on the cluster, benchmark/repro_kg/update_kg.py). An approach with a cluster
+    reproduction is no longer listed as not reproducible."""
+    rep = dict(_read("reproductions.json") or {"items": [], "not_reproducible": []})
+    cl = _read("reproductions_cluster.json")
+    if cl and cl.get("items"):
+        covered = {a for it in cl["items"] for a in it.get("approaches", [])}
+        rep["items"] = list(rep.get("items", [])) + cl["items"]
+        rep["not_reproducible"] = [x for x in rep.get("not_reproducible", []) if x["approach"] not in covered]
+        rep["cluster_at"] = cl.get("at")
+    return rep
+
+
 def _read(name: str):
     p = kg_rules.checks_dir() / name
     try:
@@ -80,7 +94,7 @@ def summary() -> dict:
     if ev:
         ev = dict(ev, papers=[p for p in ev["papers"] if p.get("items") or p.get("error")])
     return {"status": status, "evidence": ev, "rules": _read("kg_rules.json"),
-            "reproductions": _read("reproductions.json"), "reactions": _read("reactions.json"),
+            "reproductions": _repro(), "reactions": _read("reactions.json"),
             "rates": _read("rates.json"), "atoms": atoms_summary()}
 
 
@@ -135,7 +149,7 @@ def approach_validations(name: str) -> dict:
     out = {"approach": name, "papers": list(papers.values())}
 
     # 1. reproduction by code
-    rep = _read("reproductions.json") or {}
+    rep = _repro() or {}
     items = [r for r in rep.get("items", []) if name in r.get("approaches", [])]
     nr = next((x for x in rep.get("not_reproducible", []) if x["approach"] == name), None)
     ev = [e for r in items for c in r["checks"] for e in c.get("evidence", [])]
@@ -229,7 +243,7 @@ def approach_graph(per_approach: int = 3) -> dict:
     for a in {n["name"] for n in m["approaches"]}:
         mine = sorted((p for p in pairs.values() if a in (p["from"], p["to"])), key=lambda p: -p["weight"])
         keep |= {(p["from"], p["to"]) for p in mine[:per_approach]}
-    rep = _read("reproductions.json") or {}
+    rep = _repro() or {}
     apps = [{"name": a["name"], "description": a.get("description", ""), "stage": a.get("stage"),
              "stages": a.get("stages", []), "pool": a.get("methods", [])[:METHODS_SHOWN],
              "papers": len({p["id"] for ps in a["papers"].values() for p in ps}),
@@ -245,7 +259,7 @@ def kb_connect():
 
 def by_approach() -> dict:
     """approach name -> its reproductions (for the Approaches tab)."""
-    rep = _read("reproductions.json") or {}
+    rep = _repro() or {}
     out = {}
     for r in rep.get("items", []):
         for a in r.get("approaches", []):

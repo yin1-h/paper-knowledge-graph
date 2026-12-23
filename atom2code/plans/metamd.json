@@ -1,0 +1,59 @@
+{
+ "name": "method_metamd",
+ "method": "Meta-MD product search for two molecules",
+ "helpers": "added_mtd_authors",
+ "inputs": {
+  "reactants": {
+   "basis": "data",
+   "why": "SMILES of the reactants"
+  },
+  "unpaired": {
+   "basis": "data",
+   "why": "unpaired electrons of the reactants; the paper's molecules have none"
+  },
+  "cores": {
+   "basis": "data",
+   "why": "how many runs at the same time; no influence on the result"
+  },
+  "workdir": {
+   "basis": "data",
+   "why": "folder of the run"
+  }
+ },
+ "run": [
+  "s2a1",
+  "s2a3",
+  "s3a1",
+  {
+   "software": "found = authors_meta_md(reactants, k_push, alpha, s, block_ps, n_runs, unpaired, cores, workdir)",
+   "performs": [
+    "s1a1",
+    "s1a2",
+    "s1a3",
+    "s1a4",
+    "s1a5",
+    "s3a2",
+    "s3a3",
+    "s3a4",
+    "s4a1",
+    "s4a2"
+   ],
+   "by": "the authors' own program AutomatedReactionsMetaMD, with xtb"
+  },
+  "s2a2",
+  {
+   "software": "found_2 = authors_meta_md(reactants, k_push_2, alpha_2, s_2, block_ps, n_runs, unpaired, cores, workdir)",
+   "performs": [],
+   "by": "the same program with the second setting"
+  }
+ ],
+ "not_run": {
+  "s4a3": "a further round of 100 runs that starts from the products of the first; not set up yet",
+  "s5": "barrier estimate: the validation does this, the same way for all methods",
+  "s6": "DFT: the validation does this, the same way for all methods"
+ },
+ "outputs": [
+  "found",
+  "found_2"
+ ]
+}

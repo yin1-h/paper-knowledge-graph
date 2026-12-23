@@ -1,0 +1,78 @@
+{
+ "name": "method_mtd",
+ "method": "Metadynamics with an RMSD bias (GFN2-xTB)",
+ "helpers": "added_mtd",
+ "inputs": {
+  "start": {
+   "basis": "own",
+   "why": "start structure: OH placed near one heavy atom of the amine; the paper gives no rule for two molecules"
+  },
+  "mass": {
+   "basis": "data",
+   "why": "total mass in gram, from standard atomic masses"
+  },
+  "unpaired": {
+   "basis": "data",
+   "why": "unpaired electrons of the reactants"
+  },
+  "preopt_level": {
+   "basis": "own",
+   "value": "crude",
+   "why": "optimization level of s4a2; not in the paper"
+  },
+  "workdir": {
+   "basis": "data",
+   "why": "folder of the run"
+  }
+ },
+ "run": [
+  "s3a2",
+  "s3a4",
+  "s3a1",
+  "s3a3",
+  {
+   "take": "beta",
+   "from": "s1a5",
+   "literal": 10
+  },
+  {
+   "take": "k_wall",
+   "from": "s1a5",
+   "literal": 0.019
+  },
+  {
+   "software": "trajectory = xtb_nanoreactor(start, R, beta, k_wall, n_max, k_per_atom, alpha, tau_mtd, T_electronic, T_bath, dt, shake, time_ps, unpaired, workdir)",
+   "performs": [
+    "s1a1",
+    "s1a2",
+    "s1a3",
+    "s1a4",
+    "s1a5",
+    "s1a6",
+    "s2a1",
+    "s2a2",
+    "s2a3",
+    "s2a4"
+   ],
+   "by": "xtb, the paper's own code"
+  },
+  "s4a1",
+  "s4a2",
+  {
+   "software": "product_molecules = crest_products(preoptimized, workdir)",
+   "performs": [
+    "s4a3",
+    "s4a4",
+    "s4a5"
+   ],
+   "by": "CREST, from the same group"
+  }
+ ],
+ "not_run": {
+  "s5": "conformer search, no reactions",
+  "s6": "path between two known structures; the products are not known here"
+ },
+ "outputs": [
+  "product_molecules"
+ ]
+}

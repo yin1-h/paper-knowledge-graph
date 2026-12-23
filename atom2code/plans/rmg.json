@@ -1,0 +1,84 @@
+{
+ "name": "method_rmg",
+ "method": "RMG mechanism generation",
+ "helpers": "added_rmg",
+ "inputs": {
+  "initial_species": {
+   "basis": "data",
+   "why": "SMILES of the reactants"
+  },
+  "walltime": {
+   "basis": "own",
+   "value": "00:04:00:00",
+   "why": "time limit of our benchmark; not part of the method"
+  },
+  "rmg_python": {
+   "basis": "data",
+   "why": "where RMG is installed"
+  },
+  "workdir": {
+   "basis": "data",
+   "why": "folder of the run"
+  }
+ },
+ "run": [
+  "s1a4",
+  "amine:s1a1",
+  "s1a5",
+  "s1a6",
+  "s1a7",
+  "air:s1a1",
+  {
+   "software": "model = rmg_run(initial_species, temperature_K, pressure_atm, conversion, end_time_s, mole_fraction, inert, families, thermo_libraries, epsilon, max_radicals, walltime, rmg_python, workdir)",
+   "performs": [
+    "s1a1",
+    "s1a2",
+    "s1a3",
+    "s2a1",
+    "s2a2",
+    "s2a3",
+    "s2a4",
+    "s3a1",
+    "s3a2",
+    "s3a3",
+    "s3a4",
+    "s3a5",
+    "s3a6",
+    "s3a7",
+    "s3a8",
+    "s5a1",
+    "s5a2",
+    "s5a3",
+    "s5a4",
+    "s5a5",
+    "s5a6",
+    "s5a7",
+    "s5a8",
+    "s5a9",
+    "s5a10",
+    "s9a1",
+    "s9a2",
+    "s9a3",
+    "s9a4",
+    "s9a5",
+    "s9a6"
+   ],
+   "by": "RMG-Py, the program of the paper"
+  }
+ ],
+ "not_run": {
+  "s4": "optional in RMG; not switched on",
+  "s6": "optional in RMG; it adds network reactions, not first steps",
+  "s7": "for liquids; our system is a gas",
+  "s8": "written to the output only; no influence on which reactions are found",
+  "amine:s1a2": "conditions of the ethylamine experiment, not ours",
+  "amine:s2": "the text does not name the libraries"
+ },
+ "outputs": [
+  "model"
+ ],
+ "more": {
+  "air": "Conditions of the lower atmosphere",
+  "amine": "RMG model of ethylamine"
+ }
+}

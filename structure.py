@@ -193,6 +193,7 @@ def parse(path) -> dict:
     """{"version", "parser", "sections": [...], "paragraphs": [...], "figures": [...]} of a PDF: GROBID when its
     server answers, else the PyMuPDF rules (see the module text)."""
     import grobid
+    import layoutsplit
     rules = parse_rules(path)
     if not grobid.available():
         return rules
@@ -206,6 +207,9 @@ def parse(path) -> dict:
     if body(struct) < 0.5 * body(rules):
         print(f"GROBID kept {body(struct)} of {body(rules)} characters, using the rules")
         return {**rules, "grobid_error": "kept less than half of the text"}
+    if layoutsplit.enabled():   # GROBID joined paragraphs the page shows apart (indent, space): split them
+        with pymupdf.open(path) as doc:
+            layoutsplit.repair(struct, doc)
     _merge_headings(struct, rules)
     _merge_rules(struct, rules)
     _number(struct["paragraphs"])

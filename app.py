@@ -548,6 +548,89 @@ def checks_apply_evidence():
 
 
 # ---------- Atomic layer of a method (atoms.py): steps -> one-line operations, as a hypergraph ----------
+# ---------- Report website (report/build_report.py): one benchmark run -> the hover-code website ----------
+REPORT_JOBS = {}   # run name -> {"state": "running" | "done" | "error", "path": ..., "error": ...}
+
+
+def _bench_root():
+    """The benchmark folder of the current project: parent of its first code_dirs entry (the approaches folder)."""
+    import codelinks
+    dirs = codelinks.code_dirs()
+    if not dirs:
+        raise HTTPException(404, "This project has no code_dirs in projects.json")
+    return dirs[0].parent
+
+
+def _report_runs():
+    root = _bench_root()
+    return {d.name: d for d in sorted((root / "runs_local").glob("*_report")) if (d / "summary.json").exists()}
+
+
+@app.get("/api/report/runs")
+def report_runs():
+    out = []
+    for name, d in _report_runs().items():
+        sa = d / "website" / "report_standalone.html"
+        out.append({"run": name, "dir": str(d), "built": sa.exists(),
+                    "built_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(sa.stat().st_mtime)) if sa.exists() else None,
+                    "job": REPORT_JOBS.get(name)})
+    return {"bench": str(_bench_root()), "runs": out, "repro": REPORT_JOBS.get("__repro")}
+
+
+@app.post("/api/report/build")
+def report_build(run: str):
+    runs = _report_runs()
+    if run not in runs:
+        raise HTTPException(404, "unknown run")
+    if (REPORT_JOBS.get(run) or {}).get("state") == "running":
+        return REPORT_JOBS[run]
+    import subprocess
+    REPORT_JOBS[run] = {"state": "running"}
+
+    def work():
+        try:
+            r = subprocess.run([sys.executable, str(Path(__file__).parent / "report" / "build_report.py"), str(runs[run]),
+                                str(_bench_root())], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=1800)
+            if r.returncode:
+                REPORT_JOBS[run] = {"state": "error", "error": (r.stderr or r.stdout)[-2000:]}
+            else:
+                REPORT_JOBS[run] = {"state": "done", "path": r.stdout.strip().splitlines()[-1]}
+        except Exception as e:  # noqa: BLE001
+            REPORT_JOBS[run] = {"state": "error", "error": str(e)}
+    threading.Thread(target=work, daemon=True).start()
+    return REPORT_JOBS[run]
+
+
+@app.post("/api/report/repro-update")
+def report_repro_update():
+    """Run benchmark/repro_kg/update_kg.py: judge the cluster reproductions and write them into this project's checks."""
+    import subprocess
+    script = _bench_root() / "repro_kg" / "update_kg.py"
+    if not script.exists():
+        raise HTTPException(404, "no repro_kg/update_kg.py in the benchmark folder")
+    if (REPORT_JOBS.get("__repro") or {}).get("state") == "running":
+        return REPORT_JOBS["__repro"]
+    REPORT_JOBS["__repro"] = {"state": "running"}
+
+    def work():
+        r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=3600)
+        REPORT_JOBS["__repro"] = {"state": "error" if r.returncode else "done", "log": (r.stdout + r.stderr)[-4000:],
+                                  "at": time.strftime("%Y-%m-%d %H:%M")}
+    threading.Thread(target=work, daemon=True).start()
+    return REPORT_JOBS["__repro"]
+
+
+@app.get("/api/report/file")
+def report_file(run: str):
+    runs = _report_runs()
+    f = runs[run] / "website" / "report_standalone.html" if run in runs else None
+    if not f or not f.exists():
+        raise HTTPException(404, "not built yet")
+    return FileResponse(f, media_type="text/html")
+
+
 @app.get("/api/atoms/list")
 def atoms_list():
     """The methods with an atomic layer, each with "code": how many of its atoms have an implementing function

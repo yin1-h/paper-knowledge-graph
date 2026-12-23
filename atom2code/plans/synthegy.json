@@ -1,0 +1,9 @@
+{
+ "name": "method_synthegy",
+ "method": "Synthegy: language model guided search",
+ "cannot_run": [
+  "The search needs the products in advance: s3a2 puts them into the prompt and s3a5 repeats until they are reached. The benchmark asks for unknown products.",
+  "The moves (s2a1, s2a2) shift electron pairs. OH has an unpaired electron, and no atom moves a single electron, so an H abstraction cannot be written.",
+  "The present benchmark code replaces both parts with our own rules."
+ ]
+}
