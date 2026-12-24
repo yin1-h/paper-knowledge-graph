@@ -4,6 +4,7 @@ A plan (plans/<name>.json) only says WHICH atoms of one method run and what they
 from the knowledge graph and written out unchanged. A plan's "run" list holds:
   "s2a1"                                      the atom's line, verbatim ("x:s2a1": an atom of the second paper x named in "more")
   {"software": call, "performs": [ids], "by"} atoms that the paper's own program performs, in one call; its arguments may only be data names
+  (its optional "status" says so when it is not the paper's program: "performed by ..."; code written by Claude is then also named in RED)
   {"take": name, "from": id, "literal": x}    a number that is written in the line of an atom performed by software
 "inputs" are data about our system (basis data) or settings no atom gives (basis own = RED). Functions that an atom's line calls but does not
 define come from the helper module; each states its basis there (HELPERS). Atoms that do not run are listed with the reason.
@@ -73,7 +74,7 @@ def generate(plan, layer, helpers):
             L.append(f"    # performed by the program: {item['by']}")
             for i in item["performs"]:
                 if i not in A: err.append(f"F1 {i} is not an atom"); continue
-                note(i); status[i] = "performed by the paper's program"
+                note(i); status[i] = item.get("status", "performed by the paper's program")
             line(item["software"], "software")
         L.append("")
     for i, why in plan["not_run"].items():

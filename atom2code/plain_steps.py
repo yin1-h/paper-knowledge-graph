@@ -45,5 +45,5 @@ def steps(name):
 
 
 if __name__ == "__main__":
-    for n in ("yarp", "mtd", "metamd", "rmg"):
+    for n in ("yarp", "mtd", "metamd", "rmg", "chemoton", "afir"):
         d = steps(n); print(n, len(d["steps"]), "sentences,", sum(len(s["atoms"]) for s in d["steps"]), "atom references, checks passed")

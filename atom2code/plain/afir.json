@@ -1,0 +1,86 @@
+{
+ "summary": "Two molecules are pushed together by an artificial force, again and again from random positions, until nothing new appears. The paths found are then relaxed without the force.",
+ "steps": [
+  {
+   "text": "Calculate how strongly to push: a push that passes only barriers a reaction can cross in 10 days at room temperature.",
+   "atoms": [
+    "s1a2",
+    "s1a3"
+   ]
+  },
+  {
+   "text": "Use an electronic temperature of 6000 K in the energy calculations. This comes from a second paper; with OH the calculation often fails otherwise.",
+   "atoms": [
+    "g:s3a2"
+   ]
+  },
+  {
+   "text": "Take a relaxed shape of each molecule. Turn both molecules at random and place them near each other.",
+   "atoms": [
+    "s1a5",
+    "s3a1"
+   ]
+  },
+  {
+   "text": "Add the pushing force between all atoms of one molecule and all atoms of the other. Close atoms count more than distant ones.",
+   "atoms": [
+    "s2a1",
+    "s2a2",
+    "s2a3",
+    "s2a4"
+   ]
+  },
+  {
+   "text": "Let the atoms move under this force until they come to rest. Keep the way they took as a rough reaction path.",
+   "atoms": [
+    "s3a2",
+    "s3a3"
+   ]
+  },
+  {
+   "text": "Repeat with new random positions. Stop when 100 pushes in a row give no new product.",
+   "atoms": [
+    "s1a4",
+    "s3a4",
+    "s3a5",
+    "s3a6"
+   ]
+  },
+  {
+   "text": "Take the pushing force away and relax each path, 10 times with wide steps and 5 times with fine steps.",
+   "atoms": [
+    "s4a1",
+    "s4a2",
+    "s4a3",
+    "s4a4",
+    "s4a5",
+    "s4a6"
+   ]
+  },
+  {
+   "text": "Take the highest points of each path as guesses for transition states, and the lowest points as guesses for stable structures.",
+   "atoms": [
+    "s5a1"
+   ]
+  },
+  {
+   "text": "Refine the guesses to real transition states and real stable structures.",
+   "atoms": [
+    "s5a2",
+    "s5a3"
+   ]
+  },
+  {
+   "text": "Follow the path down on both sides of each transition state.",
+   "atoms": [
+    "s6a1"
+   ]
+  },
+  {
+   "text": "Collect every stable structure that was found. Each one with changed bonds is a proposed reaction.",
+   "atoms": [
+    "s7a1"
+   ]
+  }
+ ]
+}

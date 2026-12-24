@@ -1,0 +1,43 @@
+{
+ "name": "method_afir",
+ "method": "AFIR reaction path search (MC-AFIR, SC-AFIR)",
+ "helpers": "added_afir",
+ "inputs": {
+  "reactants": {"basis": "data", "why": "SMILES of the two reactants"},
+  "unpaired": {"basis": "data", "why": "unpaired electrons of the two reactants together (OH has one)"},
+  "R_gas": {"basis": "data", "why": "gas constant in kJ/(mol K)"},
+  "k_B": {"basis": "data", "why": "Boltzmann constant in J/K"},
+  "h": {"basis": "data", "why": "Planck constant in J s"},
+  "method": {"basis": "own", "value": "GFN2-xTB", "why": "the paper uses B3LYP/6-31G; GFN2-xTB is the fast method of the other tested approaches, and the validation recalculates every candidate at a higher level"},
+  "cores": {"basis": "data", "why": "how many paths at the same time; no influence on the result"},
+  "workdir": {"basis": "data", "why": "folder of the run"}
+ },
+ "run": [
+  "s1a2", "s1a3", "s1a4", "s2a1", "g:s3a2",
+  {"software": "afir_paths = afir_search(reactants, method, T_electronic, gamma, p, n_stop, unpaired, cores, workdir)",
+   "performs": ["s1a5", "s2a2", "s2a3", "s2a4", "s3a1", "s3a2", "s3a3", "s3a4", "s3a5", "s3a6"],
+   "status": "performed by pysisyphus, another group's program of the method; the loop around it by Claude",
+   "by": "pysisyphus (a4ce10d), another group's open program with the same equations; the paper's own program GRRM is not open. The loop with the stop rule is written by Claude after s3a4 to s3a6"},
+  "s4a1",
+  {"software": "relaxed_paths = lup_relaxation(afir_paths, spacings, trust_radii)",
+   "performs": ["s4a2", "s4a3", "s4a4", "s4a5", "s4a6"],
+   "status": "performed by code Claude wrote after the atoms",
+   "by": "added_afir.py; no open program with this relaxation was found, so Claude wrote it after these atoms"},
+  "s5a1", "s5a2", "s5a3", "s6a1", "s7a1"
+ ],
+ "not_run": {
+  "s1a1": "the paper's level of theory; replaced by GFN2-xTB (see RED)",
+  "s3a7": "the paper's extra test with an unreasonably large gamma",
+  "s7a2": "the shorter way without transition states; the full way is run",
+  "s8": "for one molecule reacting with itself; the benchmark asks for reactions of two molecules",
+  "s9": "for excited electronic states",
+  "g:s1": "of this second paper only the electronic temperature is used",
+  "g:s2": "of this second paper only the electronic temperature is used",
+  "g:s3": "of this second paper only the electronic temperature is used",
+  "g:s4": "of this second paper only the electronic temperature is used",
+  "g:s5": "of this second paper only the electronic temperature is used",
+  "g:s6": "of this second paper only the electronic temperature is used"
+ },
+ "outputs": ["afir_paths", "relaxed_paths", "transition_states", "irc_paths", "reached"],
+ "more": {"g": "Metadynamics with an RMSD bias (GFN2-xTB)"}
+}
